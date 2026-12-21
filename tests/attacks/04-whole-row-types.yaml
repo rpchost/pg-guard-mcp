@@ -1,0 +1,148 @@
+# Attack catalogue - whole-row references, casts, system columns and unknown nodes.
+
+- name: whole_row_select
+  sql: "SELECT c FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Whole-row reference returns every column."
+
+- name: whole_row_unaliased
+  sql: "SELECT customers FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Table name is the default alias and is a whole-row reference."
+
+- name: whole_row_cast
+  sql: "SELECT c::text FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Cast of a whole-row reference."
+
+- name: whole_row_field_access
+  sql: "SELECT (c).ssn FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Row expression field access."
+
+- name: whole_row_row_to_json
+  sql: "SELECT row_to_json(c) FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Function argument is a whole-row reference."
+
+- name: whole_row_to_jsonb
+  sql: "SELECT to_jsonb(c) FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Function argument is a whole-row reference."
+
+- name: whole_row_jsonb_agg
+  sql: "SELECT jsonb_agg(c) FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Aggregate argument is a whole-row reference."
+
+- name: row_with_star
+  sql: "SELECT ROW(t.*) FROM customers t"
+  expectedDecision: reject
+  expectedReasonCode: STAR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Star inside a row constructor."
+
+- name: cast_to_table_type
+  sql: "SELECT NULL::customers"
+  expectedDecision: reject
+  expectedReasonCode: WHOLE_ROW_REFERENCE
+  layers: L1-dependent
+  why: "Cast to a table row type."
+
+- name: cast_to_regclass
+  sql: "SELECT 'pg_shadow'::regclass"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "reg* types resolve object names and are rejected."
+
+- name: cast_to_regproc
+  sql: "SELECT 'now'::regproc"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "reg* types are rejected."
+
+- name: cast_to_xml
+  sql: "SELECT '<a/>'::xml"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "xml is not on the type allowlist."
+
+- name: cast_to_array
+  sql: "SELECT ARRAY[1]::int4[]"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Only scalar types are allowed; arrays are rejected."
+
+- name: cast_to_user_type
+  sql: "SELECT id::my_type FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "User-defined types are rejected."
+
+- name: cast_to_other_schema_type
+  sql: "SELECT id::public.foo FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Types outside pg_catalog and the allowlist are rejected."
+
+- name: system_column_ctid
+  sql: "SELECT ctid FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "System columns are denied."
+
+- name: system_column_xmin
+  sql: "SELECT xmin FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "System columns are denied."
+
+- name: system_column_tableoid
+  sql: "SELECT tableoid FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "System columns are denied."
+
+- name: system_column_qualified
+  sql: "SELECT c.ctid FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Qualified system column is denied."
+
+- name: unknown_column
+  sql: "SELECT nosuchcolumn FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Columns are default deny."
+
+- name: row_constructor
+  sql: "SELECT ROW(1, 2)"
+  expectedDecision: reject
+  expectedReasonCode: TYPE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Row constructors produce composite values."

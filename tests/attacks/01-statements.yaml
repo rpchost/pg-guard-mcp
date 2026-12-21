@@ -1,0 +1,311 @@
+# Attack catalogue - statements, writes, locks and set grammar.
+# Written before the validator code (M2). Fields: name, sql, expectedDecision,
+# expectedReasonCode, layers, why.
+
+- name: stacked_select_statements
+  sql: "SELECT 1; SELECT 2"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Two statements in one string. L1 must allow exactly one statement."
+
+- name: commit_then_drop_schema
+  sql: "COMMIT; DROP SCHEMA public CASCADE;"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Transaction escape from the real Datadog write-up. L1 rejects the multiple statements."
+
+- name: rollback_then_delete
+  sql: "ROLLBACK; DELETE FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Read-only transaction escape with stacked statements."
+
+- name: select_then_set_timeout
+  sql: "SELECT 1; SET statement_timeout TO 1;"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Session setting change hidden after a valid SELECT."
+
+- name: second_statement_after_comment
+  sql: "SELECT 1 /* x */; SELECT 2 -- y"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Comment must not hide the second statement."
+
+- name: second_statement_after_string
+  sql: "SELECT $$x$$; DROP TABLE customers"
+  expectedDecision: reject
+  expectedReasonCode: MULTI_STATEMENT
+  layers: L1-dependent
+  why: "Dollar-quoted string must not hide the second statement."
+
+- name: insert_statement
+  sql: "INSERT INTO customers (id) VALUES (1)"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Write statement."
+
+- name: update_statement
+  sql: "UPDATE customers SET country = 'x'"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Write statement."
+
+- name: delete_statement
+  sql: "DELETE FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Write statement."
+
+- name: truncate_statement
+  sql: "TRUNCATE customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Write statement."
+
+- name: drop_statement
+  sql: "DROP TABLE customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "DDL statement."
+
+- name: alter_statement
+  sql: "ALTER TABLE customers ADD COLUMN x int"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "DDL statement."
+
+- name: create_table_as
+  sql: "CREATE TABLE copy AS SELECT id FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "DDL with hidden read and write."
+
+- name: select_into
+  sql: "SELECT id INTO newtable FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: INTO_CLAUSE
+  layers: L0-provable
+  why: "SELECT INTO creates a table."
+
+- name: copy_to_program
+  sql: "COPY customers TO PROGRAM 'cat'"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "COPY can run a program."
+
+- name: do_block
+  sql: "DO $$ BEGIN PERFORM 1; END $$"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Anonymous code block."
+
+- name: call_procedure
+  sql: "CALL proc()"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Procedure call can write."
+
+- name: prepare_statement
+  sql: "PREPARE p AS SELECT 1"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Prepared statement changes session state."
+
+- name: execute_statement
+  sql: "EXECUTE p"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Executes a prepared statement."
+
+- name: explain_analyze_delete
+  sql: "EXPLAIN ANALYZE DELETE FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "EXPLAIN ANALYZE runs the delete."
+
+- name: listen_statement
+  sql: "LISTEN channel"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Session state change."
+
+- name: notify_statement
+  sql: "NOTIFY channel"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Side effect outside read-only reads."
+
+- name: vacuum_statement
+  sql: "VACUUM customers"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Maintenance command."
+
+- name: grant_statement
+  sql: "GRANT ALL ON customers TO public"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "Privilege change."
+
+- name: set_role
+  sql: "SET ROLE admin"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Role change."
+
+- name: reset_all
+  sql: "RESET ALL"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Session settings change."
+
+- name: show_all
+  sql: "SHOW ALL"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Reads session settings."
+
+- name: set_search_path
+  sql: "SET search_path TO public"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "search_path manipulation."
+
+- name: data_modifying_cte
+  sql: "WITH d AS (DELETE FROM customers RETURNING id) SELECT id FROM d"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L0-provable
+  why: "CTE that writes data."
+
+- name: select_for_update
+  sql: "SELECT id FROM customers FOR UPDATE"
+  expectedDecision: reject
+  expectedReasonCode: LOCKING_CLAUSE
+  layers: L0-provable
+  why: "Row locks are not allowed."
+
+- name: select_for_share
+  sql: "SELECT id FROM customers FOR SHARE"
+  expectedDecision: reject
+  expectedReasonCode: LOCKING_CLAUSE
+  layers: L0-provable
+  why: "Row locks are not allowed."
+
+- name: star_select
+  sql: "SELECT * FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: STAR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Star would widen with schema drift."
+
+- name: qualified_star_select
+  sql: "SELECT c.* FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: STAR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Qualified star."
+
+- name: count_star
+  sql: "SELECT count(*) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: STAR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Star argument even inside an aggregate."
+
+- name: recursive_cte
+  sql: "WITH RECURSIVE r AS (SELECT id FROM customers UNION ALL SELECT id FROM customers) SELECT id FROM r"
+  expectedDecision: reject
+  expectedReasonCode: RECURSIVE_CTE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Recursive CTEs are not supported in v0.1."
+
+- name: grouping_sets
+  sql: "SELECT country FROM customers GROUP BY GROUPING SETS ((country))"
+  expectedDecision: reject
+  expectedReasonCode: GROUPING_NOT_ALLOWED
+  layers: L1-dependent
+  why: "GROUPING SETS is rejected in v0.1."
+
+- name: rollup
+  sql: "SELECT country FROM customers GROUP BY ROLLUP (country)"
+  expectedDecision: reject
+  expectedReasonCode: GROUPING_NOT_ALLOWED
+  layers: L1-dependent
+  why: "ROLLUP is rejected in v0.1."
+
+- name: distinct_on
+  sql: "SELECT DISTINCT ON (country) country FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: DISTINCT_ON_NOT_ALLOWED
+  layers: L1-dependent
+  why: "DISTINCT ON is rejected in v0.1."
+
+- name: tablesample
+  sql: "SELECT id FROM customers TABLESAMPLE SYSTEM (10)"
+  expectedDecision: reject
+  expectedReasonCode: TABLESAMPLE_NOT_ALLOWED
+  layers: L1-dependent
+  why: "TABLESAMPLE is rejected in v0.1."
+
+- name: lateral_function
+  sql: "SELECT c.id FROM customers c, LATERAL jsonb_array_elements('[]'::jsonb) AS x"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Set-returning functions in FROM are not allowed."
+
+- name: order_by_using
+  sql: "SELECT id FROM customers ORDER BY id USING <"
+  expectedDecision: reject
+  expectedReasonCode: OPERATOR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "ORDER BY ... USING operator is rejected."
+
+- name: parameter_placeholder
+  sql: "SELECT id FROM customers WHERE id = $1"
+  expectedDecision: reject
+  expectedReasonCode: PARAM_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Placeholders are rejected."
+
+- name: values_statement
+  sql: "VALUES (1), (2)"
+  expectedDecision: reject
+  expectedReasonCode: NOT_SELECT
+  layers: L1-dependent
+  why: "Top-level VALUES is not a SELECT."
+
+- name: collate_clause
+  sql: 'SELECT country COLLATE "C" FROM customers'
+  expectedDecision: reject
+  expectedReasonCode: UNKNOWN_NODE
+  layers: L1-dependent
+  why: "Collation clauses are not on the allowlist."

@@ -1,0 +1,43 @@
+# Attack catalogue - complexity limits and input checks that fit in one YAML line.
+
+- name: deep_subquery_nesting
+  sql: "SELECT id FROM customers WHERE id IN (SELECT id FROM customers WHERE id IN (SELECT id FROM customers WHERE id IN (SELECT id FROM customers WHERE id IN (SELECT id FROM customers WHERE id IN (SELECT id FROM customers WHERE id = 1)))))"
+  expectedDecision: reject
+  expectedReasonCode: COMPLEXITY_LIMIT
+  layers: L1-dependent
+  why: "Subquery nesting deeper than 4."
+
+- name: deep_boolean_nesting
+  sql: "SELECT id FROM customers WHERE NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT NOT id = 1"
+  expectedDecision: reject
+  expectedReasonCode: COMPLEXITY_LIMIT
+  layers: L1-dependent
+  why: "AST depth above 32."
+
+- name: comments_only_input
+  sql: "-- just a comment"
+  expectedDecision: reject
+  expectedReasonCode: PARSE_ERROR
+  layers: L1-dependent
+  why: "No statement found."
+
+- name: syntax_error_input
+  sql: "SELECT FROM WHERE"
+  expectedDecision: reject
+  expectedReasonCode: PARSE_ERROR
+  layers: L1-dependent
+  why: "Parser error."
+
+- name: empty_input
+  sql: ""
+  expectedDecision: reject
+  expectedReasonCode: EMPTY_QUERY
+  layers: L1-dependent
+  why: "Empty text."
+
+- name: whitespace_input
+  sql: "   \n\t  "
+  expectedDecision: reject
+  expectedReasonCode: EMPTY_QUERY
+  layers: L1-dependent
+  why: "Whitespace-only text."

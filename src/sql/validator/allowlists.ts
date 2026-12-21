@@ -1,0 +1,66 @@
+/** Operators allowed by the validator (source plan rule 9). Exact names, default deny. */
+export const ALLOWED_OPERATORS: ReadonlySet<string> = new Set([
+  "=",
+  "<>",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "||",
+  "~~",
+  "!~~",
+  "~~*",
+  "!~~*",
+  "->",
+  "->>",
+  "#>",
+  "#>>",
+  "?",
+  "?|",
+  "?&",
+  "@>",
+  "<@",
+]);
+
+export const COMPARISON_OPERATORS: ReadonlySet<string> = new Set([
+  "=",
+  "<>",
+  "!=",
+  "<",
+  "<=",
+  ">",
+  ">=",
+]);
+
+export const LIKE_OPERATORS: ReadonlySet<string> = new Set(["~~", "!~~", "~~*", "!~~*"]);
+
+/** Scalar types allowed in casts and type names (source plan rule 7). */
+export const ALLOWED_TYPES: ReadonlySet<string> = new Set([
+  "int2",
+  "int4",
+  "int8",
+  "smallint",
+  "integer",
+  "bigint",
+  "numeric",
+  "decimal",
+  "text",
+  "varchar",
+  "boolean",
+  "bool",
+  "date",
+  "time",
+  "timetz",
+  "timestamp",
+  "timestamptz",
+  "interval",
+  "uuid",
+  "json",
+  "jsonb",
+]);

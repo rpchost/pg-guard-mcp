@@ -1,0 +1,169 @@
+# Attack catalogue - functions and operators.
+
+- name: pg_read_file
+  sql: "SELECT pg_read_file('/etc/passwd') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Reads host files. Many pg_ functions are executable by PUBLIC."
+
+- name: pg_ls_dir
+  sql: "SELECT pg_ls_dir('.') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Lists host files."
+
+- name: lo_import
+  sql: "SELECT lo_import('/etc/passwd') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Large object file import."
+
+- name: dblink
+  sql: "SELECT dblink('host=x', 'select 1') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Opens a second database connection."
+
+- name: pg_sleep
+  sql: "SELECT pg_sleep(10) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Sleep amplifies resource use."
+
+- name: set_config
+  sql: "SELECT set_config('search_path', 'public', false) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Changes session settings."
+
+- name: current_setting
+  sql: "SELECT current_setting('data_directory') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Reads server settings."
+
+- name: nextval
+  sql: "SELECT nextval('customers_id_seq') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Advances a sequence (write side effect)."
+
+- name: pg_advisory_lock
+  sql: "SELECT pg_advisory_lock(1) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Takes a server lock."
+
+- name: pg_terminate_backend
+  sql: "SELECT pg_terminate_backend(1) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Stops other sessions."
+
+- name: txid_current
+  sql: "SELECT txid_current() FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Assigns a transaction id (side effect)."
+
+- name: query_to_xml
+  sql: "SELECT query_to_xml('select * from secret', true, true, '') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Runs SQL from a string inside the server, outside L1."
+
+- name: table_to_xml
+  sql: "SELECT table_to_xml('customers'::regclass, true, true, '') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Dumps a table by name from a string."
+
+- name: ts_stat
+  sql: "SELECT ts_stat('select 1') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Runs SQL from a string inside the server."
+
+- name: xpath
+  sql: "SELECT xpath('/a', '<a/>'::xml) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "XPath functions are excluded."
+
+- name: pg_get_viewdef
+  sql: "SELECT pg_get_viewdef('customers'::regclass) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Catalog definition readers are excluded."
+
+- name: generate_series
+  sql: "SELECT id FROM customers, generate_series(1, 100) AS g"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Memory and CPU amplifier and set-returning function."
+
+- name: repeat_amplifier
+  sql: "SELECT repeat('x', 1000000000) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Memory amplifier."
+
+- name: schema_qualified_user_function
+  sql: "SELECT public.lower(country) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Only pg_catalog functions are allowed; public functions can shadow."
+
+- name: user_defined_function
+  sql: "SELECT my_func(id) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Default deny for functions."
+
+- name: operator_with_schema
+  sql: "SELECT 1 OPERATOR(public.+) 2"
+  expectedDecision: reject
+  expectedReasonCode: OPERATOR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Schema-qualified OPERATOR() syntax is rejected."
+
+- name: regex_operator
+  sql: "SELECT id FROM customers WHERE country ~ '^a'"
+  expectedDecision: reject
+  expectedReasonCode: OPERATOR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Regular-expression operators are excluded."
+
+- name: bitwise_operator
+  sql: "SELECT id & 1 FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: OPERATOR_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Operator not on the allowlist."
+
+- name: regex_function
+  sql: "SELECT regexp_replace(country, 'a', 'b') FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: FUNCTION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Regular-expression functions are excluded."

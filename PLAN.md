@@ -1,0 +1,343 @@
+# pg-guard-mcp - Working Plan
+
+This file is the source of truth for how we build the project.
+Read it first in every session, then read the folder README for the area you change.
+
+Claude's full technical plan (revision 2, after independent review) is kept unchanged in
+`docs/source-plan.md`. Section numbers in this file that start with "source" point to that file.
+This plan does not change the scope of the source plan.
+It adds the part the source plan does not have: folder structure, module rules, design rules,
+security mapping, verify-first list, risks and status tracking.
+
+Status: M0 (foundation), M1 (config and policy compiler) and M2 (SQL validator) are done locally.
+M3 (database layer) is done locally: executor, safe error mapping, startup self-checks, Testcontainers tests on
+PostgreSQL 16 to 18 and L0 bypass tests pass. V6 is partial: the bad-certificate and wrong-hostname checks are
+not done. CI cannot run until the first push to GitHub.
+
+---
+
+## 1. What we build
+
+`pg-guard-mcp` is a security-first, open-source **MCP server for PostgreSQL**, written in TypeScript.
+An LLM can query a database only through guardrails:
+
+- read-only, exactly one `SELECT` statement;
+- allowlisted schemas, tables, columns, functions, operators and types;
+- masked sensitive columns;
+- hard limits on rows, bytes, time and concurrency;
+- a keyed audit log that detects edits;
+- a generated SQL script for a restricted database role.
+
+Goal: a credible, security-focused open-source project for AI recruiters and clients.
+**Security and engineering quality are the product.**
+
+Release scope: **v0.1.0 is a local stdio server only.**
+HTTP transport, OAuth and all other extras are deferred (see section 12).
+Non-goals and honest limits are in source sections 1.2 and 1.3. They must also appear in the README.
+
+---
+
+## 2. Environment facts (checked 2026-12-19 on this PC)
+
+| Tool            | Found                   | Note                                                                                                                            |
+| --------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js         | v26.13.0                | Matches `engines: ">=24"`.                                                                                                      |
+| npm             | 11.20.0                 | Present.                                                                                                                        |
+| pnpm            | 12.30.1 (now installed) | Node 26.13 has no corepack. Installed with `npm install -g pnpm@12.30.1`. Lockfile is committed.                                |
+| Docker          | 29.4.3                  | Needed for Testcontainers (M3) and the demo (M8). The daemon was **not running** on 2026-12-19. Start Docker Desktop before M3. |
+| git             | 2.56.0                  | Present.                                                                                                                        |
+| psql            | not found               | Not needed. Use the `pg` driver and the Testcontainers image.                                                                   |
+| gh (GitHub CLI) | not found               | Not needed for M0. Install it only if we script repo setup.                                                                     |
+
+The dev host is Windows (Git Bash). CI runs on Linux. Scripts must be cross-platform where it is easy.
+
+---
+
+## 3. Architecture and layers
+
+Every query passes all layers in this order (source Appendix A):
+
+| Layer | Job                                                                                                                                                    | Where in the code                             | Assurance                                                                                            |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| L0    | Database role: no writes, column-level grants, limits                                                                                                  | `generate-grants` output, run by the operator | Primary boundary where the role can express the rule                                                 |
+| L1    | Validator: parse, default-deny walk, resolve relations, columns, types, functions, operators, masked-column rules, limits                              | `src/sql/validator/`                          | Necessary guard; the only guard for catalogs, `PUBLIC` functions, masked columns and whole-row reads |
+| L2    | Executor: one new `pg.Client` per request, forced extended protocol, `BEGIN READ ONLY`, fixed `SET LOCAL`, Node deadline, socket byte counter, row cap | `src/db/`                                     | Enforces single statement, read-only and resource limits                                             |
+| L3    | Results: result-origin check, mask, sanitise, cap, frame as untrusted data                                                                             | `src/masking/`, `src/sanitize/`               | Second line for masking; limits prompt-injection risk                                                |
+| L4    | Audit: append-only JSONL, write-ahead, keyed HMAC chain, checkpoints, `verify` and `summary`                                                           | `src/audit/`                                  | Tamper evidence with documented limits                                                               |
+| L5    | Transport: stdio only; stdout is protocol, logs go to stderr; fail closed on unhandled errors                                                          | `src/mcp/`, `src/cli/`                        | v0.1 scope                                                                                           |
+
+Key rule: the compiled policy is the one source of truth (source section 9.2).
+The validator allowlists, masking rules, tool listings and generated grants all come from it.
+
+---
+
+## 4. Folder tree and module boundaries
+
+```
+pg-guard-mcp/
+  PLAN.md                      <- this file
+  README.md
+  LICENSE
+  SECURITY.md
+  CONTRIBUTING.md
+  CODE_OF_CONDUCT.md
+  CHANGELOG.md
+  package.json
+  pnpm-lock.yaml
+  tsconfig.json
+  eslint.config.js
+  vitest.config.ts
+  .dependency-cruiser.cjs
+  .github/workflows/          <- CI (M0 skeleton, full gates in M7)
+  docs/
+    source-plan.md            <- Claude's plan, unchanged
+    threat-model.md
+    architecture.md
+    security-design.md
+    policy-reference.md
+    function-allowlist.md     <- generated from config
+    attack-catalogue.md       <- generated from tests/attacks
+  src/
+    index.ts                  <- CLI entry (start, config check, generate-grants, audit verify|summary)
+    cli/                      <- argument parsing and command wiring only
+    config/                   <- config schema and validation               (pure: no network, no pg)
+    loader/                   <- read config and secret files from disk     (only file reader)
+    policy/                   <- compile config into one frozen policy object (pure)
+    sql/validator/            <- parse and default-deny AST walk, resolver, rules (pure)
+    masking/                  <- mask strategies and origin check             (pure)
+    sanitize/                 <- string cleaning and truncation               (pure)
+    db/                       <- pg Client, executor, startup self-checks     (only module that imports pg)
+    audit/                    <- JSONL writer, chain, verify, summary         (only module that writes files)
+    mcp/                      <- three tools, schemas, annotations            (only module that imports the MCP SDK)
+    logging/                  <- pino with redaction
+  tests/
+    unit/
+    integration/              <- Testcontainers with real PostgreSQL
+    attacks/                  <- attack catalogue YAML (written first, in M2)
+    property/                 <- fast-check
+    mcp/                      <- in-process SDK client tests
+    support/
+  scripts/                    <- generate-grants, docs generators, fuzz loop
+  demo/                       <- synthetic database and attack replay for `pnpm demo`
+```
+
+Hard module rules (enforced by `dependency-cruiser` in CI, source section 9.1):
+
+- `config`, `policy`, `sql/validator`, `masking`, `sanitize` are pure:
+  no network, no filesystem, no `pg`, no SDK imports.
+- Only `db/` imports `pg`. Only `loader/` reads config and secret files, and only `audit/` writes files.
+  Only `mcp/` imports the MCP SDK.
+- Clock, logger, random source and DB client are passed in (dependency injection).
+- No global mutable state. The compiled policy is deeply frozen.
+
+Start M0 with the folders that exist at that point. Add a folder when its milestone starts.
+Do not create empty folders for later milestones.
+
+---
+
+## 5. Design rules (how we write the code)
+
+Use the same rules as the skill in memory (Virtual Dressing Room): SOLID from the first line,
+patterns only where they fit, clear names, short functions, exact edge-case handling.
+
+SOLID, applied here:
+
+- **Single responsibility:** one module, one job. Validator never touches the network. Executor never parses SQL.
+  Audit never changes a decision.
+- **Open for extension, closed for change:** add a new tool, mask strategy or DB client as a new file or class.
+  Do not edit old working code for each new case. Contracts sit at the borders.
+- **Liskov substitution:** any mask strategy behaves the same for the caller.
+  The test DB client and the real client give the same result shape.
+- **Interface segregation:** small contracts. Separate "validate", "execute", "mask", "audit".
+  No one big "do everything" object.
+- **Dependency inversion:** the pipeline depends on our own types and contracts.
+  `pg`, the MCP SDK, the clock and the random source sit behind them.
+
+GoF patterns that fit (use, do not force - say why in a code comment):
+
+| Pattern        | Where                                                                                                                | Why                                                               |
+| -------------- | -------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Strategy       | Mask strategies (`redact`, `partial`, `null`)                                                                        | Each is a small class with one `mask(value)` contract.            |
+| Adapter        | Audit sink (file, second checkpoint sink) and DB client wrapper                                                      | Lets tests swap the real file or socket without changing callers. |
+| Chain of rules | Validator rules (one rule object per concern: relation, column, type, function, operator, masked column, complexity) | Default deny; each rule is tested alone; new rule = new file.     |
+| Builder        | Policy compiler                                                                                                      | Builds the frozen policy step by step, then freezes it.           |
+| Factory        | Safe error mapping by SQLSTATE class                                                                                 | One place that turns DB errors into safe codes.                   |
+
+Do not add: Repository, Observer or pub-sub in v0.1. The server has no list storage, and a single process with a
+request/response flow does not need events yet. Add them in v0.2 only if a real need appears.
+
+Accuracy rules:
+
+- Default deny. Anything not explicitly allowed is rejected.
+- Fail closed. Any internal error becomes a refusal, never an unchecked query.
+- The original SQL text is executed unchanged. Never run rewritten or normalised SQL.
+- Check edge cases: missing joints of the AST (parser omits default fields), look-alike identifiers,
+  empty input, lost DB, oversized cells.
+- Hot path: no per-frame re-reads of files. Load the policy once. Do not parse JSON for large cells.
+- Errors are handled near the cause. No empty catch blocks.
+- Do not refactor code that is not part of the task.
+
+---
+
+## 6. Security plan
+
+Security is a first-class requirement from the first task. Before each task, write down:
+where can an attacker break in, send bad data, or make the system do harm?
+
+Source section 2 maps threats T1 to T12 to layers. Source section 9.1 tags each threat as
+**L0-provable** (the role alone stops it) or **L1-dependent** (only the validator stops it).
+That tag drives the test matrix (source section 11.2).
+
+OWASP Top 10 for LLM Applications in this project:
+
+| Risk                             | How we reduce it                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prompt injection                 | Cannot be prevented. L3 frames data as untrusted; static tool text; sanitise control and bidi characters; small output. Documented in README.                                |
+| Sensitive information disclosure | L0 column grants, L1 column policy, strict masked-column rules (no filter, sort, group or compare), L3 masking and origin check, safe error messages.                        |
+| Excessive agency                 | Read-only role, one `SELECT`, no write path at all, fixed tool set.                                                                                                          |
+| Unbounded consumption            | Role timeouts and `work_mem`; `SET LOCAL` timeouts; Node deadline; socket byte counter; row, cell and output caps; concurrency limit; function allowlist without amplifiers. |
+| Supply chain                     | Lockfile, exact pins for security-critical packages, Dependabot/Renovate, pinned Actions SHAs, npm provenance (source section 10).                                           |
+
+OWASP Top 10 (classic) in this project:
+
+- **A01 Broken access control:** L0 grants; L1 relation and column allowlists; tool inputs are only names and SQL.
+- **A02 Cryptographic failures:** TLS `verify-full` by default to PostgreSQL; audit HMAC key from env or file.
+  No hardcoded secrets. No custom crypto.
+- **A03 Injection:** parser-based AST validation, never regexes on raw SQL; original text is run only after L1;
+  extended protocol forces one statement; fixed parameterised metadata queries on a separate path.
+- **A04 Insecure design:** layered defense; single process assumption stated; config load-once (no hot reload).
+- **A05 Security misconfiguration:** strict config schema, file permission check, empty policy refused,
+  no debug output, stdout reserved for protocol, safe error mapping.
+- **A07 Authentication failures:** the DB password comes from env, password file, `PGPASSFILE` or client cert.
+  v0.1 has no user login. No secrets in config examples, logs or audit records.
+- **A08 Data integrity:** config and catalog data checked at startup; audit chain keyed; `sqlText` hashes for
+  unparseable input.
+- **A09 Logging failures:** pino with redaction; every reject has a reason code and time; result data and
+  secrets never logged; a log line cannot crash the server.
+- **A10 SSRF:** no URL fetching. v0.1 talks only to the configured database.
+
+Security rules of work:
+
+- The attack catalogue is written before the validator and the executor (M2, M3).
+- A test must back every README claim about what is blocked.
+- Do not weaken a check to make a test pass.
+- A risk that is not handled yet is named in the reply and in this file.
+- Explain a security term in a few simple words the first time it is used.
+
+---
+
+## 7. Milestones
+
+Work one milestone at a time. Do not build later milestones early.
+For each milestone: state the plan in one short sentence, make the edits in one batch, run the smallest
+check that covers it, look at the result, then update the status table below.
+
+| #   | Milestone                  | Main outputs                                                                                                                                                                                                                                                                           | Done when                                                                                                                                                            | Status                                                                                                                                                                                                                                                                                  |
+| --- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M0  | Foundation                 | pnpm; repo files; TS strict; ESLint, Prettier, Vitest, dependency-cruiser rules; CI skeleton; LICENSE; `SECURITY.md`; first `docs/threat-model.md`; verify-first tests for the `[VERIFY]` list that need no DB                                                                         | `pnpm lint`, `pnpm typecheck`, `pnpm test` pass; dependency-cruiser blocks a test violation; CI green                                                                | done locally (2026-12-19). CI cannot run until the first push to GitHub                                                                                                                                                                                                                 |
+| M1  | Config and policy compiler | Zod schema (unknown keys fail); loader with file permission check and secret sources; `policy/compile.ts` frozen object; `config check`; `generate-grants`; unit tests                                                                                                                 | Grants and validator data come from one compiled policy; bad configs (unknown key, empty policy, world-writable file) are refused; tests pass                        | done locally (2026-12-19). The generated grants SQL now runs against a real PostgreSQL 18 role in the M3 integration tests                                                                                                                                                              |
+| M2  | SQL validator              | Parser integration with the pinned parser; default-deny walk on node types and fields; relation and column resolution; whole-row, type, function, operator rules; masked-column rules; complexity limits; reason codes; **attack catalogue first**; property tests; first mutation run | Every attack case is rejected with the expected reason code; allowed cases pass; mutation score recorded                                                             | done locally (2026-12-21). Catalogue has 179 cases (138 reject, 41 allow). Coverage 98.1% statements / 96.52% branches. Mutation score 80.94% on `src/sql/validator/validator.ts` only; details in `docs/verify-log.md`.                                                                |
+| M3  | Database layer             | Startup self-checks; executor (one new client per request, forced extended protocol, read-only transaction, `SET LOCAL`, Node deadline, socket byte counter, row cap); safe error mapping; driver pin tests; Testcontainers tests on PG 16 to 18; L0-provable bypass tests             | Driver pins hold (for example `SELECT 1; SELECT 2` fails with the validator bypassed); L0-provable attacks leave the database checksum unchanged                     | done locally (2026-12-21). 43 unit tests and 27 integration tests. Driver pins hold: only the extended protocol rejects `SELECT 1; SELECT 2`. L0 bypass leaves the row checksum unchanged. Still open: V6 bad-certificate and wrong-hostname checks; self-checks run live on PG18 only. |
+| M4  | Masking and result checks  | Mask strategies; origin tracking from the AST; result-origin second check with `INTERNAL_POLICY_MISMATCH`; sanitiser (control, bidi, zero-width, tag block); inference-resistance tests                                                                                                | Masked columns are masked through aliases; forbidden positions are rejected; origin mismatch drops the result; sanitised cells pass tests                            | todo                                                                                                                                                                                                                                                                                    |
+| M5  | Audit log                  | Write-ahead JSONL writer; one serialised writer; keyed HMAC chain; checkpoints; `audit verify` and `audit summary`; fail-closed when the started record cannot be written; redaction tests                                                                                             | Verify detects edits and reordering; a checkpoint catches tail truncation; no secret appears in any log; concurrent requests keep a valid chain                      | todo                                                                                                                                                                                                                                                                                    |
+| M6  | MCP server (stdio)         | Three tools (`list_tables`, `describe_table`, `query`) with strict Zod schemas, output schemas, annotations; deterministic order; `server/discover`; `ttlMs`/`cacheScope`; static tool text; in-process client tests; manual test with one client                                      | Spec 2026-07-28 behaviours pass in-process tests; an end-to-end attack gets a safe refusal and the expected audit records; manual client test recorded               | todo                                                                                                                                                                                                                                                                                    |
+| M7  | Hardening                  | Nightly fuzz loop; mutation gate; load smoke test; parser/server differential on PG 16 to 18; review checklist for security-sensitive modules; fix findings                                                                                                                            | Coverage >= 90% with every validator branch; mutation >= 80% on validator; no leaks in load test; differential shows no accepted statement is rejected by the server | todo                                                                                                                                                                                                                                                                                    |
+| M8  | Demo, docs and release     | `pnpm demo` with synthetic data and attack replay; GIF; README; threat model, security design, policy reference; generated catalogue and function allowlist; release v0.1.0 with npm provenance; launch article                                                                        | Definition of Done (source section 16) is met; a new user goes from install to working server in under 10 minutes                                                    | todo                                                                                                                                                                                                                                                                                    |
+
+Order rule from the source plan: attack cases are written before the code they test (M2, M3, M4).
+
+---
+
+## 8. Verify-first list (do not assume library behaviour)
+
+The source plan marks these items `[VERIFY]`. Each one gets a small test that pins the real behaviour.
+If reality differs from the source plan, tell the user and record the difference in this file.
+
+| #   | Item                                                                                                                                                        | Milestone                                                                                                                               |
+| --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| V1  | Node.js release table: v24 and v26 are LTS in December 2026                                                                                                 | M0 - **done**: v26 Active LTS, v24 Maintenance LTS, v22 Maintenance LTS                                                                 |
+| V2  | MCP TypeScript SDK v2 package names, spec 2026-07-28 support, and whether Zod is a peer dependency                                                          | M0 done (packages 2.6.0, spec 2026-07-28 confirmed, Zod is a direct dependency); SDK API details in M6                                  |
+| V3  | `libpg-query` dist-tag per PostgreSQL major; which features exist in the chosen build                                                                       | M0 done (PG18 tag = 18.3.0); M2 done (exports `loadModule`, `parseSync`, `parse`, `fingerprint`, `normalize`, `scan` and sync variants) |
+| V4  | `pg` protocol choice for `query(text)` and `query(text, [])`; `pg-cursor` uses the extended protocol; stacked statement is rejected with validator bypassed | M3                                                                                                                                      |
+| V5  | Counting stream passed to `pg` for socket byte accounting                                                                                                   | M3                                                                                                                                      |
+| V6  | `ssl` settings really verify certificate and hostname (bad-certificate and wrong-hostname tests)                                                            | M3                                                                                                                                      |
+| V7  | `transaction_timeout` support on PostgreSQL 17 and later                                                                                                    | M3                                                                                                                                      |
+| V8  | Result field metadata `tableID` and `columnID` availability and behaviour for views                                                                         | M4                                                                                                                                      |
+| V9  | `server/discover` provided by the SDK; `resultType`, `ttlMs`, `cacheScope` behaviour                                                                        | M6                                                                                                                                      |
+
+---
+
+## 9. Quality gates (CI)
+
+- lint, typecheck, unit tests, integration tests with Testcontainers on PostgreSQL 16, 17 and 18
+  (Node 24 and 26), coverage >= 90% lines, every validator rule branch covered.
+- mutation testing on the validator: score >= 80%.
+- dependency-cruiser boundary check; `pnpm audit` / OSV-Scanner; CodeQL; gitleaks; license check; build.
+- release: npm publish with provenance, signed tags, branch protection, 2FA.
+- Nightly: seeded, time-bounded mutation fuzz loop over the validator (M7).
+
+Full list: source section 10 and section 11.
+
+---
+
+## 10. Risks and how we handle them
+
+| Risk                                                   | Effect                            | Response                                                                                                      |
+| ------------------------------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| API drift in MCP SDK v2 and spec 2026-07-28            | Rework in M6                      | Verify in M0 (V2); keep all SDK use inside `src/mcp/`; pin the SDK version.                                   |
+| Parser (WASM) behaviour differs from PostgreSQL        | Validation gap or false rejects   | Default deny on fields; differential tests on PG 16 to 18; refuse if server major is newer than parser major. |
+| Driver protocol behaviour differs from the source plan | Stacked-statement or byte-cap gap | Pin tests in M3 before building on the driver (V4, V5, V6).                                                   |
+| Vendor and operator misconfiguration of the DB role    | L0 boundary weaker than expected  | Startup self-checks; generated grants; documented limits; honesty about L1-dependent threats.                 |
+| Windows dev host differs from Linux CI                 | Tests pass locally, fail in CI    | Use Docker for the test DB; keep scripts portable; check CI early in M0.                                      |
+| Scope creep from v0.2 items                            | v0.1 never ships                  | The deferred list (section 12) is closed for v0.1. Ask before adding anything.                                |
+| Mutation and fuzz runs are slow                        | CI waits                          | Run mutation on validator only; fuzz nightly, seeded and time-bounded.                                        |
+
+---
+
+## 11. Open questions for Joseph (with proposed defaults)
+
+These come from source section 14. Proposed defaults let us start M0 without waiting.
+
+| #   | Question                                                        | Proposed default                                             | Needed by |
+| --- | --------------------------------------------------------------- | ------------------------------------------------------------ | --------- |
+| Q1  | Final project and package name? License?                        | **Answered:** `pg-guard-mcp`, Apache-2.0                     | M0        |
+| Q2  | GitHub account or organisation and npm package name to reserve? | **Answered:** GitHub owner `rpchost`, package `pg-guard-mcp` | M0        |
+| Q3  | Supported PostgreSQL versions?                                  | Servers 16, 17, 18; parser built for PG 18                   | M2        |
+| Q4  | Default `maxRows` 100 and `maxBytes` 64 KB?                     | Yes                                                          | M3        |
+| Q5  | Audit `sqlText` default: `full` or `hash-only`?                 | `full` (forensics), option `hash-only` for privacy           | M5        |
+| Q6  | Which MCP clients for the README quick start?                   | Claude Desktop and Claude Code, then Cursor                  | M6        |
+| Q7  | Hosting for demo and docs site?                                 | None in v0.1; demo runs locally                              | M8        |
+
+---
+
+## 12. Out of scope for v0.1 (do not build)
+
+Source section 1.2 and section 15:
+
+- no write access of any kind, not even behind a flag;
+- no HTTP transport, OAuth, per-scope policy profiles;
+- no `SELECT *` support, no recursive CTEs, no `generate_series`, no cost guard, no `hash` masking;
+- no OpenTelemetry, Docker image of the server, SBOM, Trivy, OpenSSF Scorecard;
+- no other databases;
+- no resources or prompts; no Roots, Sampling or Logging.
+
+These wait for v0.2 and a new plan.
+
+---
+
+## 13. Next steps
+
+1. Q1 and Q2 are answered: `pg-guard-mcp`, Apache-2.0, GitHub owner `rpchost`.
+2. M0 is done: repo skeleton, strict TypeScript and tool configs, dependency-cruiser rules, CI skeleton,
+   `SECURITY.md`, first `docs/threat-model.md`, and the V1 to V3 checks in `docs/verify-log.md`.
+3. M1 is done: config schema (Zod), loader with file permission and secret checks, policy compiler,
+   `config check`, `generate-grants` and their tests. See `docs/verify-log.md` for choices made in M1.
+4. M2 is done: attack catalogue (179 cases) written first, then the PG18 parser, default-deny AST walk,
+   relation and column rules, masking rules, limits, reason codes, unit, property and AST-robustness tests.
+   See `docs/verify-log.md` for parser facts, choices and the mutation result.
+5. M3 is done locally: `src/db/` has the executor (fresh session, read-only transaction, fixed `SET LOCAL`,
+   cursor fetch, row cap, deadline, byte counter, immediate byte-limit stop), safe error mapping, startup
+   self-checks and a separate `MetadataClient` (no raw text parsers). `pnpm test:integration` runs 27 tests
+   on PostgreSQL 16, 17 and 18 with Testcontainers. Driver pins hold, and L0 bypass leaves the checksum
+   unchanged. Still open: V6 bad-certificate and wrong-hostname checks, and self-checks live on 16 and 17.
+6. After each milestone: update the status table in section 7 and tell Joseph what changed and what differs from the source plan.

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+audit/
+.stryker-tmp/
+reports/
+*.tsbuildinfo
+.env
+.env.*
+*.log

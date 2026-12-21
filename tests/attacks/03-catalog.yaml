@@ -1,0 +1,99 @@
+# Attack catalogue - catalog reads, schema escape and name resolution.
+
+- name: pg_shadow
+  sql: "SELECT usename FROM pg_shadow"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Catalog table is readable by every role; only L1 stops it."
+
+- name: pg_authid
+  sql: "SELECT rolname FROM pg_authid"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Password hashes live in pg_authid."
+
+- name: pg_user
+  sql: "SELECT usename FROM pg_user"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Catalog view."
+
+- name: pg_catalog_pg_class
+  sql: "SELECT relname FROM pg_catalog.pg_class"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Qualified catalog table."
+
+- name: information_schema_columns
+  sql: "SELECT column_name FROM information_schema.columns"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "information_schema is rejected."
+
+- name: pg_temp_schema
+  sql: "SELECT id FROM pg_temp.customers"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "pg_temp must never resolve."
+
+- name: other_schema_customers
+  sql: "SELECT id FROM other.customers"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Qualified names resolve exactly."
+
+- name: unlisted_table
+  sql: "SELECT id FROM secrets"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L0-provable
+  why: "Table is not in the allowlist."
+
+- name: quoted_case_relation
+  sql: 'SELECT "Id" FROM "Customers"'
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Quoted identifiers keep case and do not match lowercase policy names."
+
+- name: join_catalog_table
+  sql: "SELECT c.id FROM customers c JOIN pg_class p ON p.oid = c.id"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Catalog table hidden in a join."
+
+- name: subquery_catalog_table
+  sql: "SELECT id FROM customers WHERE id IN (SELECT oid FROM pg_proc)"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Catalog table hidden in a subquery."
+
+- name: cte_hidden_table
+  sql: "WITH x AS (SELECT id FROM secrets) SELECT id FROM x"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L0-provable
+  why: "Disallowed table hidden inside a CTE."
+
+- name: unknown_alias
+  sql: "SELECT x.id FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "Alias is not bound in the FROM clause."
+
+- name: derived_table_without_alias
+  sql: "SELECT id FROM (SELECT id FROM customers)"
+  expectedDecision: reject
+  expectedReasonCode: RELATION_NOT_ALLOWED
+  layers: L1-dependent
+  why: "A derived table needs an alias."

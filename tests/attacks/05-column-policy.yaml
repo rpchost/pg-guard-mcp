@@ -1,0 +1,204 @@
+# Attack catalogue - column policy and masked columns (source plan section 7).
+
+- name: denied_column_unqualified
+  sql: "SELECT ssn FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Denied column."
+
+- name: denied_column_qualified
+  sql: "SELECT c.ssn FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Denied column with alias."
+
+- name: denied_column_alias
+  sql: "SELECT ssn AS x FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Alias does not change the denied class."
+
+- name: denied_column_in_where
+  sql: "SELECT id FROM customers WHERE ssn = 'x'"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "Denied column in a filter."
+
+- name: masked_in_where
+  sql: "SELECT email FROM customers WHERE email = 'a'"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column in a filter allows reconstruction."
+
+- name: masked_in_where_only
+  sql: "SELECT id FROM customers WHERE email = 'a'"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column used to filter even when not selected."
+
+- name: masked_in_order_by
+  sql: "SELECT email FROM customers ORDER BY email"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Ordering reveals masked values."
+
+- name: masked_order_position
+  sql: "SELECT email FROM customers ORDER BY 1"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Positional ORDER BY resolves to the masked output."
+
+- name: masked_order_alias
+  sql: "SELECT email AS x FROM customers ORDER BY x"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "ORDER BY output alias resolves to the masked output."
+
+- name: masked_group_position
+  sql: "SELECT email FROM customers GROUP BY 1"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Positional GROUP BY resolves to the masked output."
+
+- name: masked_group_by
+  sql: "SELECT email FROM customers GROUP BY email"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Grouping reveals masked values."
+
+- name: masked_having
+  sql: "SELECT country FROM customers GROUP BY country HAVING email = 'a'"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column in HAVING."
+
+- name: masked_distinct
+  sql: "SELECT DISTINCT email FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "DISTINCT with a masked column is rejected."
+
+- name: masked_union
+  sql: "SELECT email FROM customers UNION SELECT email FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Set operations cannot carry masked columns."
+
+- name: masked_intersect
+  sql: "SELECT email FROM customers INTERSECT SELECT email FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Set operations cannot carry masked columns."
+
+- name: masked_window_partition
+  sql: "SELECT row_number() OVER (PARTITION BY email) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Window PARTITION BY compares masked values."
+
+- name: masked_window_order
+  sql: "SELECT row_number() OVER (ORDER BY email) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Window ORDER BY compares masked values."
+
+- name: masked_function_arg
+  sql: "SELECT lower(email) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Function arguments cannot take masked columns."
+
+- name: masked_aggregate_arg
+  sql: "SELECT count(email) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Aggregate arguments cannot take masked columns."
+
+- name: masked_expression
+  sql: "SELECT email || '' FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Expressions cannot use masked columns."
+
+- name: masked_case
+  sql: "SELECT CASE WHEN email = 'a' THEN 1 ELSE 0 END FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "CASE cannot compare masked columns."
+
+- name: masked_cast
+  sql: "SELECT email::text FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked columns must be direct select items, not casts."
+
+- name: masked_join_condition
+  sql: "SELECT c.id FROM customers c JOIN orders o ON o.customer_id = c.id AND c.email = 'a'"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column in a JOIN condition."
+
+- name: masked_natural_join
+  sql: "SELECT c.id FROM customers c NATURAL JOIN orders o"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "NATURAL JOIN compares columns without visible references."
+
+- name: masked_using_join
+  sql: "SELECT c.id FROM customers c JOIN orders o USING (customer_id)"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "USING join involves a relation with masked or denied columns."
+
+- name: masked_in_subquery
+  sql: "SELECT s.x FROM (SELECT email AS x FROM customers) s"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column through a derived table."
+
+- name: masked_in_cte
+  sql: "WITH e AS (SELECT email FROM customers) SELECT x FROM e"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column through a CTE."
+
+- name: masked_scalar_subquery
+  sql: "SELECT (SELECT email FROM customers LIMIT 1) FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column in a scalar subquery."
+
+- name: masked_in_exists
+  sql: "SELECT id FROM customers WHERE EXISTS (SELECT 1 FROM customers c2 WHERE c2.email = 'a')"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Masked column in a subquery filter."

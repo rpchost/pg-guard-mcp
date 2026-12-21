@@ -1,0 +1,6 @@
+# pnpm 11+ reads settings from this file. Testcontainers pulls optional native
+# build scripts (ssh2, cpu-features) and protobufjs, which the test path does not need.
+allowBuilds:
+  cpu-features: false
+  protobufjs: false
+  ssh2: false

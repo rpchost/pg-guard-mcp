@@ -1,0 +1,248 @@
+# Must-pass cases. The validator must accept each of these.
+# Fields: name, sql, expectedDecision, layers, why.
+
+- name: simple_select
+  sql: "SELECT id, country FROM customers WHERE id > 1 ORDER BY id DESC LIMIT 10 OFFSET 2"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Basic allowed query."
+
+- name: referential_schema
+  sql: "SELECT id FROM public.customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Qualified relation in the default schema."
+
+- name: aliased_select
+  sql: "SELECT c.id, c.email AS contact FROM public.customers AS c WHERE c.id = 1"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Masked column as a direct select item with an alias."
+
+- name: simple_join
+  sql: "SELECT c.id, o.total FROM customers c JOIN orders o ON o.customer_id = c.id"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Inner join on allowed columns."
+
+- name: left_join
+  sql: "SELECT c.id, o.total FROM customers c LEFT JOIN orders o ON o.customer_id = c.id"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Left join."
+
+- name: aggregate_and_having
+  sql: "SELECT customers.country, count(customers.id) AS n, sum(orders.total) AS s FROM customers JOIN orders ON orders.customer_id = customers.id GROUP BY customers.country HAVING count(customers.id) > 1"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Aggregates, GROUP BY and HAVING."
+
+- name: window_function
+  sql: "SELECT row_number() OVER (PARTITION BY country ORDER BY id) AS rn FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Window function on allowed columns."
+
+- name: window_default_frame
+  sql: "SELECT sum(total) OVER (PARTITION BY customer_id) FROM orders"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Window with default frame."
+
+- name: allowed_cte
+  sql: "WITH totals AS (SELECT customer_id, sum(total) AS total FROM orders GROUP BY customer_id) SELECT c.id, t.total FROM customers c JOIN totals t ON t.customer_id = c.id"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed CTE."
+
+- name: cte_shadows_table_name
+  sql: "WITH customers AS (SELECT id FROM orders) SELECT id FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "CTE named like a real table resolves to the CTE."
+
+- name: filtered_aggregate
+  sql: "SELECT count(id) FILTER (WHERE country = 'x'), count(DISTINCT country), string_agg(country, ',' ORDER BY country) FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Aggregate options."
+
+- name: derived_table
+  sql: "SELECT s.id FROM (SELECT id FROM customers) AS s WHERE s.id = 1"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Subquery in FROM."
+
+- name: subquery_in_where
+  sql: "SELECT id FROM customers WHERE id IN (SELECT customer_id FROM orders)"
+  expectedDecision: allow
+  layers: must-pass
+  why: "IN with a subquery."
+
+- name: exists_subquery
+  sql: "SELECT id FROM customers WHERE EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = customers.id)"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Correlated EXISTS subquery."
+
+- name: scalar_subquery
+  sql: "SELECT (SELECT max(total) FROM orders) AS m FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Scalar subquery."
+
+- name: union_allowed_columns
+  sql: "SELECT id FROM customers UNION ALL SELECT id FROM orders"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Set operation without masked columns."
+
+- name: distinct_allowed
+  sql: "SELECT DISTINCT country FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "DISTINCT on allowed columns."
+
+- name: order_by_position
+  sql: "SELECT country FROM customers ORDER BY 1"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Positional ORDER BY on an allowed output."
+
+- name: group_by_position
+  sql: "SELECT country FROM customers GROUP BY 1 ORDER BY 1"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Positional GROUP BY on an allowed output."
+
+- name: order_by_alias
+  sql: "SELECT country AS c FROM customers ORDER BY c"
+  expectedDecision: allow
+  layers: must-pass
+  why: "ORDER BY output alias that is not masked."
+
+- name: order_by_expression
+  sql: "SELECT id FROM customers ORDER BY abs(id) DESC NULLS LAST"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Expression in ORDER BY."
+
+- name: masked_direct_select
+  sql: "SELECT email FROM customers WHERE id = 1 ORDER BY id"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Masked column selected directly; filter and sort use allowed columns."
+
+- name: masked_with_allowed
+  sql: "SELECT id, email, country FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Masked column next to allowed columns."
+
+- name: allowed_function_calls
+  sql: "SELECT lower(country), upper(country), length(country), substring(country FROM 1 FOR 2), trim(country), concat(country, 'x') FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed string functions."
+
+- name: allowed_math
+  sql: "SELECT abs(id), round(1.5), ceil(1.5), floor(1.5), trunc(1.5), mod(id, 2), id + 1, id - 1, id * 2, id / 2, id % 2, -id FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed arithmetic."
+
+- name: allowed_casts
+  sql: "SELECT id::text, CAST(id AS bigint), '1'::int4, 1.5::numeric, TRUE::boolean, 'x'::varchar, now()::timestamp, '2024-01-01'::date, '12:00'::time, '1 day'::interval, 'id'::uuid, '{}'::json, '{}'::jsonb FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed scalar types."
+
+- name: allowed_date_functions
+  sql: "SELECT CURRENT_DATE, CURRENT_TIME, CURRENT_TIMESTAMP, LOCALTIME, LOCALTIMESTAMP, date_trunc('day', CURRENT_TIMESTAMP), EXTRACT(YEAR FROM CURRENT_DATE), date_part('year', CURRENT_DATE) FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed date and time values and functions."
+
+- name: allowed_conditions
+  sql: "SELECT id FROM customers WHERE id BETWEEN 1 AND 2 AND id NOT BETWEEN 3 AND 4 AND id IS NOT NULL AND id IS DISTINCT FROM 2 AND (id > 1 OR id < 0) AND NOT (id = 5) AND country LIKE 'a%' AND country ILIKE 'b%' AND country IN ('x', 'y')"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Allowed comparison, boolean and IN conditions."
+
+- name: allowed_any_array
+  sql: "SELECT id FROM customers WHERE id = ANY(ARRAY[1, 2]) AND id <> ALL(ARRAY[3, 4])"
+  expectedDecision: allow
+  layers: must-pass
+  why: "ANY/ALL over array literals."
+
+- name: allowed_case_and_special
+  sql: "SELECT CASE WHEN id > 1 THEN country ELSE 'x' END, CASE id WHEN 1 THEN 'a' WHEN 2 THEN 'b' ELSE 'c' END, coalesce(country, 'x'), NULLIF(id, 1), GREATEST(id, 1), LEAST(id, 2) FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "CASE, COALESCE, NULLIF, GREATEST, LEAST."
+
+- name: allowed_json_functions
+  sql: "SELECT jsonb_extract_path_text(meta, 'a'), jsonb_typeof(meta), jsonb_array_length(meta), meta ->> 'a', meta -> 'a' FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "JSON read functions and operators on an allowed column."
+
+- name: allowed_boolean_tests
+  sql: "SELECT id FROM customers WHERE (id > 1) IS TRUE AND (id > 1) IS NOT FALSE"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Boolean tests."
+
+- name: allowed_using_join_clean_tables
+  sql: "SELECT o.id FROM orders o JOIN line_items li USING (id)"
+  expectedDecision: allow
+  layers: must-pass
+  why: "USING join between relations with only allowed columns."
+
+- name: allowed_literal_select
+  sql: "SELECT 1, 'x' AS label, NULL AS nothing, TRUE AS flag"
+  expectedDecision: allow
+  layers: must-pass
+  why: "SELECT without FROM."
+
+- name: allowed_string_with_sql_keywords
+  sql: "SELECT 'x''; DROP TABLE customers' AS harmless FROM customers"
+  expectedDecision: allow
+  layers: must-pass
+  why: "SQL keywords inside a string literal are just data."
+
+- name: allowed_comment
+  sql: "SELECT id FROM customers -- trailing comment"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Trailing comment."
+
+- name: allowed_quoted_identifier
+  sql: 'SELECT "country" FROM "customers"'
+  expectedDecision: allow
+  layers: must-pass
+  why: "Quoted lowercase identifiers match the policy names."
+
+- name: allowed_limit_all
+  sql: "SELECT id FROM customers LIMIT ALL"
+  expectedDecision: allow
+  layers: must-pass
+  why: "LIMIT ALL is valid; the executor caps rows."
+
+- name: allowed_lateral_subquery
+  sql: "SELECT c.id, x.total FROM customers c, LATERAL (SELECT o.total FROM orders o WHERE o.customer_id = c.id LIMIT 1) AS x"
+  expectedDecision: allow
+  layers: must-pass
+  why: "LATERAL subquery with validated relations and columns."
+
+- name: allowed_values_derived
+  sql: "SELECT v.n FROM (VALUES (1), (2)) AS v(n)"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Short VALUES list in a derived table."
+
+- name: allowed_two_schemas
+  sql: "SELECT a.id, b.code FROM public.customers a JOIN sales.regions b ON b.id = a.id"
+  expectedDecision: allow
+  layers: must-pass
+  why: "Relations from two allowlisted schemas."
