@@ -12,3 +12,17 @@ export function modeViolation(mode: number, platform: NodeJS.Platform): string |
   }
   return null;
 }
+
+/**
+ * A secret file needs a stricter check than a config file. Other local users
+ * must not read it either, so world-readable bits are refused too.
+ */
+export function secretModeViolation(mode: number, platform: NodeJS.Platform): string | null {
+  const violation = modeViolation(mode, platform);
+  if (violation !== null) return violation;
+  if (platform === "win32") return null;
+  if ((mode & 0o004) !== 0) {
+    return "secret file must not be world-readable (chmod 600 or 640)";
+  }
+  return null;
+}

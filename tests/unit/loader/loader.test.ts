@@ -10,6 +10,7 @@ import {
   MAX_CONFIG_BYTES,
   MAX_SECRET_BYTES,
   modeViolation,
+  secretModeViolation,
 } from "../../../src/loader/index.js";
 import { configSchema, type Config } from "../../../src/config/index.js";
 import {
@@ -68,6 +69,29 @@ describe("modeViolation", () => {
   it("skips the check on Windows", () => {
     expect(modeViolation(0o100666, "win32")).toBeNull();
     expect(modeViolation(0o100777, "win32")).toBeNull();
+  });
+
+  it("allows world-readable config files", () => {
+    expect(modeViolation(0o100644, "linux")).toBeNull();
+  });
+});
+
+describe("secretModeViolation", () => {
+  it("refuses world-readable secret files on POSIX", () => {
+    expect(secretModeViolation(0o100600, "linux")).toBeNull();
+    expect(secretModeViolation(0o100640, "linux")).toBeNull();
+    expect(secretModeViolation(0o100644, "linux")).not.toBeNull();
+    expect(secretModeViolation(0o100604, "darwin")).not.toBeNull();
+  });
+
+  it("keeps the write-bit rule", () => {
+    expect(secretModeViolation(0o100660, "linux")).not.toBeNull();
+    expect(secretModeViolation(0o100622, "linux")).not.toBeNull();
+  });
+
+  it("skips the check on Windows", () => {
+    expect(secretModeViolation(0o100644, "win32")).toBeNull();
+    expect(secretModeViolation(0o100666, "win32")).toBeNull();
   });
 });
 

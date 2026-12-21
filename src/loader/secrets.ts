@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import type { Config } from "../config/index.js";
 import { ConfigLoadError } from "./errors.js";
-import { MAX_SECRET_BYTES, modeViolation } from "./file-guard.js";
+import { MAX_SECRET_BYTES, secretModeViolation } from "./file-guard.js";
 
 export interface SecretSources {
   readonly password: string | undefined;
@@ -30,7 +30,7 @@ async function readSecretFile(
   if (!info.isFile()) {
     throw new ConfigLoadError("SECRET_UNREADABLE", `${label} path is not a file: ${filePath}`);
   }
-  const violation = modeViolation(info.mode, platform);
+  const violation = secretModeViolation(info.mode, platform);
   if (violation !== null) {
     throw new ConfigLoadError(
       "SECRET_PERMISSIONS",

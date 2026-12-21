@@ -103,6 +103,8 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
 ### Loader and secrets choices
 
 - File permission check: refuse group- or world-writable files (`mode & 0o022`).
+  Secret files use a stricter rule: refuse world-readable files too (`mode & 0o004`), because
+  another local user could read the password or audit key. A config file may be world-readable.
   The check runs on POSIX only. On Windows, POSIX mode bits do not match, so the check is skipped
   and this difference is recorded here (Windows dev host).
 - Secret values are never put in error messages or in `config check` output.
