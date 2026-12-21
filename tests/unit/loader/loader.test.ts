@@ -27,6 +27,12 @@ async function makeTempDir(): Promise<string> {
   return dir;
 }
 
+/** Write a file with owner-only mode, so POSIX secret-file checks accept it. */
+async function writeSecretFile(filePath: string, text: string): Promise<void> {
+  await writeFile(filePath, text, "utf8");
+  if (process.platform !== "win32") await chmod(filePath, 0o600);
+}
+
 async function expectLoadError(promise: Promise<unknown>, code: string): Promise<ConfigLoadError> {
   try {
     await promise;
@@ -249,8 +255,8 @@ describe("secret loader", () => {
     const dir = await makeTempDir();
     const passwordFile = join(dir, "pw");
     const keyFile = join(dir, "key");
-    await writeFile(passwordFile, "file-secret\r\n", "utf8");
-    await writeFile(keyFile, "file-key\n", "utf8");
+    await writeSecretFile(passwordFile, "file-secret\r\n");
+    await writeSecretFile(keyFile, "file-key\n");
     const config = makeConfig((c) => {
       c.database.passwordFile = passwordFile;
       c.audit.keyFile = keyFile;
@@ -273,7 +279,7 @@ describe("secret loader", () => {
     );
 
     const empty = join(dir, "empty");
-    await writeFile(empty, "\n", "utf8");
+    await writeSecretFile(empty, "\n");
     const emptyError = await expectLoadError(
       loadSecrets(
         makeConfig((c) => (c.database.passwordFile = empty)),
@@ -292,7 +298,7 @@ describe("secret loader", () => {
     );
 
     const big = join(dir, "big");
-    await writeFile(big, "x".repeat(MAX_SECRET_BYTES + 1), "utf8");
+    await writeSecretFile(big, "x".repeat(MAX_SECRET_BYTES + 1));
     await expectLoadError(
       loadSecrets(
         makeConfig((c) => (c.audit.keyFile = big)),
