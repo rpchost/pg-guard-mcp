@@ -919,3 +919,57 @@ so the query was refused, but allowed queries did not work. Both are fixed with 
 - Open M7 items: mutation gate over all validator files, nightly fuzz workflow, load smoke
   test, parser/server differential on PostgreSQL 16 to 18, coverage gate in CI, and the V6
   bad-certificate and wrong-hostname tests.
+## 2026-12-22 - M7 gates: coverage, mutation, nightly fuzz
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
+
+### Coverage gate in CI
+
+- Change: the CI check job runs `pnpm test:coverage` instead of `pnpm test`. The thresholds in
+  `vitest.config.ts` are 90% for lines, functions, branches and statements, so the job fails when
+  coverage drops below 90%.
+- Command: `pnpm test:coverage`. Result: pass.
+- Coverage: 94.95% statements, 93.38% branches, 92.12% functions, 95.72% lines. The validator
+  folder is at 98.25% statements and 96.75% branches (`validator.ts` 98.19 / 96.69).
+- Limit: the gate is one number for all of `src/`. There is no separate threshold for each
+  validator file; the source plan asks for every validator rule branch to be covered. The
+  per-file numbers are printed in the table on every run, but only the total is enforced.
+
+### Mutation gate over all validator files
+
+- Change: `stryker.config.mjs` mutates all of `src/sql/validator/*.ts` except `types.ts` (no
+  runtime code) and `index.ts` (re-exports). It also writes
+  `reports/mutation/mutation.json` for CI or local review. The break threshold stays at 80%.
+- Command: `pnpm mutation`. Result: pass, exit 0. Score 80.62% is above the 80% break.
+- Run: 2460 killed, 7 timed out, 560 survived, 33 no coverage, 0 errors. Run time 28m07s.
+- Per file: `allowlists.ts` 95.16%, `errors.ts` 100%, `fingerprint.ts` 73.33%, `limits.ts` 100%,
+  `parser.ts` 100%, `validator.ts` 80.42%.
+- Note: the score is close to the 80% break. `fingerprint.ts` is below 80% on its own (16
+  survivors), and `validator.ts` has the rest. The build passes, but a small test removal can
+  break the gate.
+- Also fixed: `eslint.config.js` now ignores `.stryker-tmp/**` and `reports/**`. Before this,
+  `pnpm lint` failed while a mutation run was active, because ESLint read the Stryker copy of the
+  tree.
+
+### Nightly fuzz workflow
+
+- Change: new `.github/workflows/fuzz.yml`. It runs at 03:17 UTC every night and on manual
+  dispatch. It runs the validator fuzz test and the property tests:
+  `pnpm exec vitest run tests/unit/sql/validator-fuzz.test.ts tests/property/validator.property.test.ts`.
+- Command run here: the same command. Result: pass, 2 files, 8 tests, 1.44s.
+- Limit: the fuzz test uses a fixed list of queries and mutates AST field values on a time budget;
+  it is not a random seeded loop. fast-check prints the failing seed and counterexample on a
+  failure, so a failure can be replayed. The workflow is not yet confirmed on GitHub (it needs
+  the next push, or a manual run).
+- Not done by decision: load smoke test and the parser/server differential on PostgreSQL 16 to 18.
+
+### Checks run
+
+- `pnpm test:coverage`: pass (gate at 90%).
+- `pnpm mutation`: pass (80.62%).
+- `pnpm exec vitest run tests/unit/sql/validator-fuzz.test.ts tests/property/validator.property.test.ts`:
+  pass (8 tests).
+- `pnpm lint`: pass.
+- `pnpm format:check`: pass.
+- Not run: `pnpm check` in full, because no source file changed in this step. The unit tests ran
+  through the coverage command.

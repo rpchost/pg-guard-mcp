@@ -131,7 +131,7 @@ Result on 2026-12-22: ok. No change (the M6 audit gaps were closed earlier the s
 
 - Manual test with Claude Desktop or Claude Code; pino logging (both open since M6).
 - V6: bad-certificate and wrong-hostname checks (need a CA option in the test setup).
-- M7 checks not done yet: mutation gate over all validator files, nightly fuzz workflow, load smoke
-  test, parser/server differential on PostgreSQL 16 to 18, coverage gate in CI.
+- M7 checks not done yet: load smoke test, parser/server differential on PostgreSQL 16 to 18.
+  Done: coverage gate in CI, mutation gate over all validator files, nightly fuzz workflow.
 - `describe_table` and the result-origin check use the metadata snapshot taken at startup; a schema
   change needs a server restart (a changed id is detected and the result is dropped).

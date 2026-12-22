@@ -33,7 +33,7 @@ pnpm test:coverage     # unit tests with 90% thresholds
 pnpm test:integration  # PostgreSQL 16, 17 and 18 in Docker (Testcontainers)
 pnpm demo              # synthetic database in Docker, attack replay, audit verify
 pnpm format            # prettier --write
-pnpm mutation          # Stryker mutation run on the validator (about 25 minutes)
+pnpm mutation          # Stryker mutation run on all validator files (about 30 minutes)
 ```
 
 Node.js 24 or later and pnpm 12 are required (see `package.json`). The integration tests and the
@@ -41,9 +41,12 @@ demo need a running Docker daemon. CI runs on Node 24 and 26 and on PostgreSQL 1
 
 ## What CI checks
 
-- `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test`, `pnpm boundaries`, `pnpm build`,
-  `pnpm docs:check` (Node 24 and 26);
-- `pnpm test:integration` on ubuntu-latest with Testcontainers (PostgreSQL 16, 17 and 18).
+- `pnpm lint`, `pnpm format:check`, `pnpm typecheck`, `pnpm test:coverage` (coverage gate at 90%),
+  `pnpm boundaries`, `pnpm build`, `pnpm docs:check` (Node 24 and 26);
+- `pnpm test:integration` on ubuntu-latest with Testcontainers (PostgreSQL 16, 17 and 18);
+- the nightly fuzz workflow runs the validator fuzz and property tests (`fuzz.yml`).
+- `pnpm mutation` is not in CI because it is slow. Run it before you change the validator;
+  it fails below a 80% mutation score.
 
 ## Module boundaries
 

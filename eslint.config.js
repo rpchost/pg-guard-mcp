@@ -12,6 +12,9 @@ export default tseslint.config(
       "docs/**",
       "demo/**",
       "stryker.config.mjs",
+      // Stryker copies the source tree here while a mutation run is active.
+      ".stryker-tmp/**",
+      "reports/**",
     ],
   },
   js.configs.recommended,

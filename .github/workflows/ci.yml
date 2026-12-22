@@ -36,8 +36,9 @@ jobs:
         run: pnpm format:check
       - name: Typecheck
         run: pnpm typecheck
-      - name: Test
-        run: pnpm test
+      - name: Test with coverage gate
+        # Fails when coverage drops below the thresholds in vitest.config.ts (90%).
+        run: pnpm test:coverage
       - name: Module boundaries
         run: pnpm boundaries
       - name: Build

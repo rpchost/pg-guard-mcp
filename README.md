@@ -245,7 +245,7 @@ pnpm test:coverage     # unit tests with coverage thresholds (90%)
 pnpm test:integration  # real PostgreSQL 16, 17 and 18 in Docker (Testcontainers)
 pnpm demo              # synthetic database in Docker + attack replay + audit verify
 pnpm docs:generate     # regenerate docs/attack-catalogue.md, docs/function-allowlist.md, README summary
-pnpm mutation          # Stryker mutation run on the validator
+pnpm mutation          # Stryker mutation run on all validator files
 ```
 
 The demo needs Docker and starts `postgres:18-alpine` from `demo/compose.yaml`; it uses synthetic
