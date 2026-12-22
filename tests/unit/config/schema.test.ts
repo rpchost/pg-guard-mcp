@@ -58,12 +58,7 @@ describe("config schema", () => {
   });
 
   it("accepts partial mask with keepFirst, keepLast and keepDomain", () => {
-    for (const options of [
-      { keepFirst: 2 },
-      { keepLast: 2 },
-      { keepDomain: true },
-      { keepFirst: 1, keepDomain: true },
-    ]) {
+    for (const options of [{ keepFirst: 2 }, { keepLast: 2 }, { keepDomain: true }]) {
       const result = parse(
         configWith((c) => {
           c.policy.schemas.public.tables.customers.columns.email = {
@@ -310,6 +305,8 @@ describe("config schema", () => {
       { class: "masked", mask: "partial" },
       { class: "masked", mask: "partial", keepFirst: 0, keepLast: 0, keepDomain: false },
       { class: "masked", mask: "partial", keepFirst: 2, keepLast: 2 },
+      { class: "masked", mask: "partial", keepFirst: 1, keepDomain: true },
+      { class: "masked", mask: "partial", keepLast: 1, keepDomain: true },
       { class: "masked", mask: "partial", keepFirst: -1 },
       { class: "masked", mask: "partial", keepFirst: 1001 },
       { class: "masked", mask: "hash" },

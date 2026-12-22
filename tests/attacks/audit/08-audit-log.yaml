@@ -1,0 +1,228 @@
+# Attack catalogue - audit log integrity (source plan section 8, layer L4).
+# Written before the audit code (M5). Each case builds a valid, keyed log for its
+# scenario, applies tamper operations, then verifies the chain.
+#
+# Scenario names are built in tests/support/audit-catalogue.ts.
+# expectBadIndex is the 1-based record where the verifier must report the first fault.
+# A chain alone cannot detect tail truncation; only a checkpoint exported elsewhere can.
+
+- name: intact_two_phase_request
+  scenario: allow_two_phase
+  tamper: []
+  expectOk: true
+  why: "The started and completed records of one request must verify."
+
+- name: intact_rejected_request
+  scenario: reject_only
+  tamper: []
+  expectOk: true
+  why: "A request refused by the validator has one rejected record and verifies."
+
+- name: intact_with_checkpoint
+  scenario: with_checkpoint
+  tamper: []
+  expectOk: true
+  why: "A checkpoint record is part of the chain and verifies like any other record."
+
+- name: edit_row_count
+  scenario: allow_two_phase
+  tamper:
+    - op: edit_field
+      index: 2
+      field: rowCount
+      value: 999
+  expectOk: false
+  expectBadIndex: 2
+  why: "An attacker who runs a query and edits the row count must not pass verify."
+
+- name: edit_sql_text
+  scenario: allow_two_phase
+  tamper:
+    - op: edit_field
+      index: 1
+      field: sqlText
+      value: "SELECT ssn FROM customers"
+  expectOk: false
+  expectBadIndex: 1
+  why: "Rewriting the audited SQL must break the record MAC."
+
+- name: edit_decision
+  scenario: reject_only
+  tamper:
+    - op: edit_field
+      index: 1
+      field: decision
+      value: allow
+  expectOk: false
+  expectBadIndex: 1
+  why: "Turning a refusal into an allow must break the record MAC."
+
+- name: edit_reason_code
+  scenario: reject_only
+  tamper:
+    - op: edit_field
+      index: 1
+      field: reasonCode
+      value: INTERNAL
+  expectOk: false
+  expectBadIndex: 1
+  why: "Hiding the real refusal reason must break the record MAC."
+
+- name: reorder_two_records
+  scenario: allow_two_phase
+  tamper:
+    - op: swap
+      index: 1
+      with: 2
+  expectOk: false
+  expectBadIndex: 1
+  why: "Reordering records breaks the prevMac chain at the first wrong position."
+
+- name: delete_middle_record
+  scenario: three_requests
+  tamper:
+    - op: delete
+      index: 2
+  expectOk: false
+  expectBadIndex: 2
+  why: "Removing a record leaves the next record with the wrong prevMac."
+
+- name: delete_tail_without_checkpoint
+  scenario: allow_two_phase
+  tamper:
+    - op: delete
+      index: 2
+  expectOk: true
+  why: "Documented limit: a chain alone cannot detect truncation of its own tail."
+
+- name: delete_tail_with_exported_checkpoint
+  scenario: with_checkpoint
+  tamper:
+    - op: delete
+      index: 3
+  externalCheckpoint: true
+  expectOk: false
+  expectBadIndex: 2
+  why: "A checkpoint exported elsewhere detects tail truncation."
+
+- name: delete_record_before_checkpoint
+  scenario: with_checkpoint
+  tamper:
+    - op: delete
+      index: 2
+  expectOk: false
+  expectBadIndex: 2
+  why: "The checkpoint record refers to the deleted record's MAC."
+
+- name: append_foreign_record
+  scenario: allow_two_phase
+  tamper:
+    - op: append_foreign
+  expectOk: false
+  expectBadIndex: 3
+  why: "A record copied from another instance does not fit the chain."
+
+- name: replay_first_record
+  scenario: allow_two_phase
+  tamper:
+    - op: append_copy
+      index: 1
+  expectOk: false
+  expectBadIndex: 3
+  why: "Replaying an old record repeats its seq and breaks prevMac."
+
+- name: replace_mac
+  scenario: allow_two_phase
+  tamper:
+    - op: edit_field
+      index: 2
+      field: mac
+      value: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  expectOk: false
+  expectBadIndex: 2
+  why: "A forged MAC must be rejected."
+
+- name: strip_mac
+  scenario: allow_two_phase
+  tamper:
+    - op: delete_field
+      index: 2
+      field: mac
+  expectOk: false
+  expectBadIndex: 2
+  why: "A record with no MAC cannot be verified."
+
+- name: strip_prev_mac
+  scenario: allow_two_phase
+  tamper:
+    - op: delete_field
+      index: 1
+      field: prevMac
+  expectOk: false
+  expectBadIndex: 1
+  why: "Removing prevMac would hide a reorder, so the record is refused."
+
+- name: edit_prev_mac
+  scenario: allow_two_phase
+  tamper:
+    - op: edit_field
+      index: 2
+      field: prevMac
+      value: "0000000000000000000000000000000000000000000000000000000000000000"
+  expectOk: false
+  expectBadIndex: 2
+  why: "Changing prevMac breaks the chain check at that record."
+
+- name: wrong_key
+  scenario: allow_two_phase
+  verifyKey: wrong
+  tamper: []
+  expectOk: false
+  expectBadIndex: 1
+  why: "Without the real key the whole chain fails, so records cannot be forged or re-keyed."
+
+- name: keyed_records_verified_without_key
+  scenario: allow_two_phase
+  verifyKey: none
+  tamper: []
+  expectOk: false
+  expectBadIndex: 1
+  why: "A keyed log must not pass an unkeyed check, or the key would add no protection."
+
+- name: unkeyed_log_verified_with_key
+  scenario: unkeyed_two_phase
+  tamper: []
+  expectOk: false
+  expectBadIndex: 1
+  why: "Upgrading to a key does not make old unkeyed records trustworthy."
+
+- name: edit_checkpoint_count
+  scenario: with_checkpoint
+  tamper:
+    - op: edit_field
+      index: 3
+      field: recordCount
+      value: 1
+  expectOk: false
+  expectBadIndex: 3
+  why: "The checkpoint itself is signed, so its count cannot be lowered."
+
+- name: edit_checkpoint_last_mac
+  scenario: with_checkpoint
+  tamper:
+    - op: edit_field
+      index: 3
+      field: lastMac
+      value: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  expectOk: false
+  expectBadIndex: 3
+  why: "The checkpoint cannot be pointed at a different record."
+
+- name: second_instance_appended
+  scenario: allow_two_phase
+  tamper:
+    - op: append_foreign_lines
+      records: 1
+  expectOk: false
+  expectBadIndex: 3
+  why: "Two instances must not share one chain; the instanceId difference is detected."

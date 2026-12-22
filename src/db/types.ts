@@ -16,10 +16,21 @@ export interface DbConnectionSettings {
   readonly ssl: "verify-full" | "insecure";
 }
 
+/**
+ * Origin metadata for one result column. PostgreSQL reports 0 when the column
+ * does not come from a plain table column (expressions, literals).
+ */
+export interface ResultField {
+  readonly name: string;
+  readonly tableId: number;
+  readonly columnId: number;
+}
+
 /** One fetched batch, as raw text cells (never parsed by the driver). */
 export interface FetchedRows {
   readonly rows: readonly (readonly (string | null)[])[];
   readonly columns: readonly string[];
+  readonly fields: readonly ResultField[];
 }
 
 /** One database session for exactly one request. Implementations must not reuse sessions. */
@@ -52,6 +63,7 @@ export interface MetadataClient {
 export interface QueryExecutionSuccess {
   readonly ok: true;
   readonly columns: readonly string[];
+  readonly fields: readonly ResultField[];
   readonly rows: readonly (readonly (string | null)[])[];
   readonly rowCount: number;
   readonly truncated: boolean;

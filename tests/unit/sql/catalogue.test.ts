@@ -10,6 +10,7 @@ interface AttackCase {
   sql: string;
   expectedDecision: "allow" | "reject";
   expectedReasonCode?: ReasonCode;
+  expectedMasked?: boolean[];
   layers: string;
   why: string;
 }
@@ -48,6 +49,9 @@ describe("attack catalogue", () => {
         expect(REASON_CODES, `${item.name} code`).toContain(item.expectedReasonCode);
       } else {
         expect(item.expectedDecision).toBe("allow");
+        if (item.expectedMasked !== undefined) {
+          expect(item.expectedMasked.length, `${item.name} expectedMasked`).toBeGreaterThan(0);
+        }
       }
     }
   });
@@ -59,6 +63,9 @@ describe("attack catalogue", () => {
       const result = validateSql(item.sql, policy);
       if (item.expectedDecision === "allow") {
         expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
+        if (result.ok && item.expectedMasked !== undefined) {
+          expect(result.outputColumns.map((column) => column.masked)).toEqual(item.expectedMasked);
+        }
       } else {
         expect(result.ok, `expected reject ${item.name}`).toBe(false);
         if (!result.ok) {

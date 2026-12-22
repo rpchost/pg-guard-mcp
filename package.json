@@ -40,6 +40,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
+    "@modelcontextprotocol/client": "2.6.0",
     "@stryker-mutator/core": "10.2.0",
     "@stryker-mutator/vitest-runner": "10.2.0",
     "@testcontainers/postgresql": "12.2.3",
@@ -59,6 +60,7 @@
     "vitest": "5.1.2"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "libpg-query": "18.3.0",
     "pg": "8.23.1",
     "pg-cursor": "2.22.1",

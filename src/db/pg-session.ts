@@ -72,6 +72,11 @@ export class PgSession implements DbSession {
           resolve({
             rows: rows as (string | null)[][],
             columns: result.fields.map((field) => field.name),
+            fields: result.fields.map((field) => ({
+              name: field.name,
+              tableId: field.tableID,
+              columnId: field.columnID,
+            })),
           });
         });
       });

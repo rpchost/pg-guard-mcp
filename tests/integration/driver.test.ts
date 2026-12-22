@@ -4,12 +4,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   executeQuery,
+  loadCatalogOrigins,
+  PgMetadataClient,
+  originKey,
   PgSession,
   SELF_CHECK_SQL,
   type QueryExecutionOutcome,
   type QueryExecutionSuccess,
 } from "../../src/db/index.js";
+import { prepareResult } from "../../src/masking/index.js";
 import type { CompiledPolicy } from "../../src/policy/index.js";
+import { validateSql } from "../../src/sql/validator/index.js";
 import { validatorPolicy } from "../support/validator-fixtures.js";
 import {
   ADMIN_PASSWORD,
@@ -130,6 +135,97 @@ describe("driver pins and executor on real PostgreSQL", () => {
       expect(row?.[3]).toBe("42");
     } finally {
       await session.close();
+    }
+  });
+
+  it.each(PG_MAJORS)("PG %i (V8): result fields report table and column ids", async (major) => {
+    const container = containerFor(major);
+    await adminSql(
+      container,
+      "CREATE OR REPLACE VIEW public.v_customers AS SELECT id, email FROM public.customers",
+    );
+    const oids = await adminRows(
+      container,
+      "SELECT 'public.customers'::regclass::oid AS t, 'public.v_customers'::regclass::oid AS v",
+    );
+    const tableOid = Number(oids[0]?.t);
+    const viewOid = Number(oids[0]?.v);
+
+    const settings = adminSettings(container);
+    const session = new PgSession(settings, ADMIN_PASSWORD);
+    await session.connect();
+    try {
+      const table = await session.fetchRows("SELECT id, email FROM public.customers", 1);
+      expect(table.fields[0]).toMatchObject({ name: "id", tableId: tableOid });
+      expect(table.fields[1]).toMatchObject({ name: "email", tableId: tableOid });
+      expect(table.fields[0]?.columnId).toBeGreaterThan(0);
+      expect(table.fields[1]?.columnId).toBeGreaterThan(0);
+
+      const view = await session.fetchRows("SELECT id, email FROM public.v_customers", 1);
+      expect(view.fields[0]).toMatchObject({ name: "id", tableId: viewOid });
+      expect(view.fields[0]?.columnId).toBeGreaterThan(0);
+
+      const expression = await session.fetchRows(
+        "SELECT upper(email) AS up, 1 AS one FROM public.customers",
+        1,
+      );
+      expect(expression.fields[0]).toMatchObject({ name: "up", tableId: 0, columnId: 0 });
+      expect(expression.fields[1]).toMatchObject({ name: "one", tableId: 0, columnId: 0 });
+
+      const metadata = new PgMetadataClient(settings, ADMIN_PASSWORD);
+      await metadata.connect();
+      try {
+        const origins = await loadCatalogOrigins(metadata, ["public", "sales"]);
+        const idField = table.fields[0];
+        const emailField = table.fields[1];
+        expect(origins.get(originKey(idField?.tableId ?? 0, idField?.columnId ?? 0))).toEqual({
+          schema: "public",
+          table: "customers",
+          column: "id",
+        });
+        expect(origins.get(originKey(emailField?.tableId ?? 0, emailField?.columnId ?? 0))).toEqual(
+          { schema: "public", table: "customers", column: "email" },
+        );
+        const viewField = view.fields[0];
+        expect(origins.get(originKey(viewField?.tableId ?? 0, viewField?.columnId ?? 0))).toEqual({
+          schema: "public",
+          table: "v_customers",
+          column: "id",
+        });
+      } finally {
+        await metadata.close();
+      }
+    } finally {
+      await session.close();
+    }
+  });
+
+  it.each(PG_MAJORS)("PG %i (L3): masks a real result by origin", async (major) => {
+    const sql = "SELECT c.id, c.email AS contact FROM public.customers c ORDER BY c.id";
+    const validation = validateSql(sql, basePolicy);
+    if (!validation.ok) throw new Error(`fixture SQL rejected: ${validation.code}`);
+    const outcome = await executeQuery(sql, executorPolicy(major), ADMIN_PASSWORD);
+    const success = expectSuccess(outcome);
+
+    const metadata = new PgMetadataClient(adminSettings(containerFor(major)), ADMIN_PASSWORD);
+    await metadata.connect();
+    try {
+      const origins = await loadCatalogOrigins(metadata, ["public", "sales"]);
+      const prepared = prepareResult(
+        success,
+        validation.outputColumns,
+        basePolicy,
+        (tableId, columnId) => origins.get(originKey(tableId, columnId)),
+      );
+      expect(prepared.ok, prepared.ok ? "" : prepared.message).toBe(true);
+      if (!prepared.ok) return;
+      expect(prepared.result.columns).toEqual(["id", "contact"]);
+      expect(prepared.result.rows[0]).toEqual(["1", "***@example.com"]);
+      expect(prepared.result.rows.map((row) => row[1])).toEqual(
+        Array.from({ length: 5 }, () => "***@example.com"),
+      );
+    } finally {
+      await metadata.close();
     }
   });
 

@@ -8,6 +8,8 @@ import type {
 export interface FakeSessionBehaviour {
   rows?: (string | null)[][];
   columns?: string[];
+  /** Origin ids per column. Default: every column reports table 0, column 0 (unknown). */
+  fieldOrigins?: { tableId: number; columnId: number }[];
   connectError?: Error;
   executeError?: Error;
   fetchError?: Error;
@@ -69,9 +71,15 @@ export class FakeSession implements DbSession {
         this.rejectPending = reject;
       });
     }
+    const columns = this.behaviour.columns ?? ["id"];
     return {
       rows: this.behaviour.rows ?? [["1"]],
-      columns: this.behaviour.columns ?? ["id"],
+      columns,
+      fields: columns.map((name, index) => ({
+        name,
+        tableId: this.behaviour.fieldOrigins?.[index]?.tableId ?? 0,
+        columnId: this.behaviour.fieldOrigins?.[index]?.columnId ?? 0,
+      })),
     };
   }
 

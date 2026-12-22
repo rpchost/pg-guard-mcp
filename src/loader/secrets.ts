@@ -70,6 +70,22 @@ function readEnvSecret(env: NodeJS.ProcessEnv, name: string, label: string): str
   return value;
 }
 
+/** Resolve only the audit key. `audit verify` needs no database password. */
+export async function loadAuditKey(
+  config: Config,
+  options: SecretLoadOptions = {},
+): Promise<string | undefined> {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  if (config.audit.keyEnv !== undefined) {
+    return readEnvSecret(env, config.audit.keyEnv, "audit key");
+  }
+  if (config.audit.keyFile !== undefined) {
+    return readSecretFile(config.audit.keyFile, "audit key", platform);
+  }
+  return undefined;
+}
+
 /** Resolve secret references from env or files. Error messages never contain secret values. */
 export async function loadSecrets(
   config: Config,
@@ -85,12 +101,7 @@ export async function loadSecrets(
     password = await readSecretFile(config.database.passwordFile, "database password", platform);
   }
 
-  let auditKey: string | undefined;
-  if (config.audit.keyEnv !== undefined) {
-    auditKey = readEnvSecret(env, config.audit.keyEnv, "audit key");
-  } else if (config.audit.keyFile !== undefined) {
-    auditKey = await readSecretFile(config.audit.keyFile, "audit key", platform);
-  }
+  const auditKey = await loadAuditKey(config, options);
 
   return { password, auditKey };
 }

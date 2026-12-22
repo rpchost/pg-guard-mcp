@@ -132,6 +132,11 @@ const maskedColumnSchema = z
     if (keepFirst > 0 && keepLast > 0) {
       addIssue(ctx, [], "partial mask must not set both keepFirst and keepLast");
     }
+    // keepDomain hides the whole local part, so a kept prefix or suffix would be ignored.
+    // Refuse the combination instead of silently dropping it.
+    if (keepDomain && (keepFirst > 0 || keepLast > 0)) {
+      addIssue(ctx, [], "partial mask with keepDomain must not set keepFirst or keepLast");
+    }
     if (keepFirst === 0 && keepLast === 0 && !keepDomain) {
       addIssue(ctx, [], "partial mask needs keepFirst, keepLast or keepDomain");
     }

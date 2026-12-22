@@ -435,3 +435,271 @@ Choices and limits:
 
 - `stryker.config.mjs` now has `break: 80`, so `pnpm mutation` fails if the validator score drops below 80%.
   The last recorded score is 80.94% on `src/sql/validator/validator.ts`.
+
+## 2026-12-21 - M4 masking and result checks
+
+### V8 - result field metadata (live, PostgreSQL 16, 17 and 18)
+
+- Command: `pnpm vitest run -c vitest.integration.config.ts tests/integration/driver.test.ts`.
+- `fetchRows` on `SELECT id, email FROM public.customers` reports `tableID` = the OID of
+  `public.customers` and `columnID` > 0 for both columns.
+- A plain view (`public.v_customers`) reports the **view** OID and the view column number, not the base
+  table ids. Expressions and literals (`upper(email)`, `1`) report `tableID = 0` and `columnID = 0`.
+- `loadCatalogOrigins` (`pg_class` + `pg_attribute` for the policy schemas) maps the ids back to
+  `schema.table.column`, including views. The live L3 test masks `c.email AS contact` as
+  `***@example.com` for five rows and the origin check passes with the snapshot.
+
+### Attack cases (written first)
+
+- `tests/attacks/07-masking.yaml`: 17 new cases. Five must pass with exact mask flags by position
+  (alias, quoted alias, mixed columns, join, duplicate output name). Twelve inference attempts are
+  rejected with `MASKED_COLUMN_MISUSE`: LIKE, ORDER BY alias/position/quoted alias, GROUP BY alias,
+  CTE and derived-table column aliases, set operation, ARRAY, coalesce, IS NULL. One case
+  (`SELECT email AS x ... WHERE x = 'a'`) is rejected with `COLUMN_DENIED`.
+- The catalogue test now checks `expectedMasked` against `outputColumns[].masked`.
+- Catalogue total: 196 cases (46 allow, 150 reject).
+
+### Code
+
+- `src/masking/strategies.ts`: `redact`, `null`, `partial` as classes behind one `MaskStrategy`
+  contract. `partial` keeps `keepFirst` or `keepLast` characters and hides the rest with a fixed `***`
+  (no length leak). `keepDomain` keeps `@domain` and replaces the local part with `***`.
+  A value with no usable domain, or shorter than the kept count, becomes `[REDACTED]`.
+  An unknown rule throws (fail closed).
+- `src/masking/origin.ts`: `checkOrigins` re-reads the compiled policy for every output column with an
+  origin and compares class and mask flag with the validator prediction. Denied, unknown, unpredicted
+  or mispredicted origins, a masked value whose result ids are 0, and name or count differences all
+  fail with `INTERNAL_POLICY_MISMATCH`. With a catalog snapshot, the ids must also map to the same
+  `schema.table.column`; a column source the validator did not predict is a mismatch too.
+- `src/masking/result.ts`: `prepareResult` runs the origin check, masks by output position (not name),
+  sanitises and truncates every cell and column name, and drops the whole result on any inconsistency.
+- `src/sanitize/sanitize.ts`: `sanitizeCell` removes Unicode category Cf (bidi controls, zero-width),
+  the tag block U+E0000 to U+E007F, replaces C0/DEL/C1 controls (TAB, LF, CR included) with a space,
+  then truncates to `maxCellChars` by code point.
+- `src/db/catalog-origins.ts`: fixed metadata query and `loadCatalogOrigins`.
+- `src/db/types.ts`: `ResultField` (`name`, `tableId`, `columnId`) on `FetchedRows` and
+  `QueryExecutionSuccess`; `PgSession.fetchRows` fills it.
+
+### Checks (local)
+
+- `pnpm check`: pass. 389 unit tests passed, 2 skipped.
+- `pnpm vitest run -c vitest.integration.config.ts`: 33 tests pass on PostgreSQL 16, 17 and 18.
+- New unit tests: 22 masking/result, 8 strategies, 7 sanitize, 2 catalog origins.
+
+### Limits and open points (M4)
+
+- `prepareResult` and `loadCatalogOrigins` are pure/library pieces. No request pipeline calls them
+  yet; M6 wires validator, executor, catalog snapshot and result preparation together.
+- The catalog snapshot is read with a metadata client. A server must keep it for the process
+  lifetime; until M6 does that, the id check runs only when a caller passes the lookup.
+- `partial` still reveals the kept characters; this is the documented inference limit in source 1.3.
+- No mutation run for masking. The mutation gate is on the validator only.
+
+## 2026-12-22 - M4 review pass (fresh eyes)
+
+Three findings, all fixed with a test each:
+
+1. `src/masking/origin.ts`: when no catalog snapshot was passed, a result column that PostgreSQL
+   reported as a real column (`tableId > 0`, `columnId > 0`) but that the validator predicted as an
+   expression was accepted. That was a fail-open path that depended on the caller passing the lookup.
+   The check now runs with or without the snapshot.
+2. `src/sanitize/sanitize.ts`: U+2028 (line separator) and U+2029 (paragraph separator) are category
+   Zl/Zp, not Cf or a control, so they passed through. They can split a line in a terminal or a log.
+   They are now replaced with a space, like the other control characters.
+3. `src/config/schema.ts`: `mask: partial` with `keepDomain: true` and `keepFirst` or `keepLast`
+   was accepted, but the strategy ignores `keepFirst`/`keepLast` when `keepDomain` is set (the local
+   part is hidden whole). The schema now refuses that combination.
+
+Notes kept as limits, not bugs: `checkOrigins` still trusts the column names when no lookup is
+passed (ids are only checked with a snapshot); `partial` reveals the kept characters (documented);
+`prepareResult` still has no caller until M6.
+
+## 2026-12-22 - M5 audit log
+
+### Attack cases (written first)
+
+- `tests/attacks/audit/08-audit-log.yaml`: 24 cases. Each builds a valid keyed log for a named
+  scenario (two-phase request, rejected request, checkpoint, unkeyed, three requests), applies
+  tamper operations (edit a field, delete a field, swap, delete, replay, append a record from a
+  second instance, replace the MAC) and checks the verifier result.
+- Verified attacks: edits of row count, SQL text, decision, reason code and checkpoint fields;
+  reordering; deletion in the middle or before a checkpoint; forged MAC; missing MAC or `prevMac`;
+  wrong key; keyed log checked without a key; unkeyed log checked with a key; a second instance
+  appended to the same chain.
+- `delete_tail_without_checkpoint` expects **pass**: a chain alone cannot detect truncation of its
+  own tail. `delete_tail_with_exported_checkpoint` expects **fail** at record 2: a checkpoint
+  exported to a second sink detects the cut. Both are documented limits, not open bugs.
+- `tests/support/audit-catalogue.ts` builds the scenarios with an in-memory sink.
+
+### Code added
+
+- `src/audit/canonical.ts`: canonical JSON (sorted keys, no whitespace), rejects non-finite
+  numbers and `undefined`.
+- `src/audit/chain.ts`: `computeMac(key, prevMac, canonical)` = HMAC-SHA256 over
+  `prevMac + "\n" + canonical`; unkeyed SHA-256 when no key is set; `GENESIS_MAC` is 64 zeros;
+  constant-time compare.
+- `src/audit/file.ts`: `FileAuditSink` (append-only, mode 0600, creates the folder), `readAuditFile`,
+  `AuditIoError`. No fsync per record: a host crash can lose the tail; the chain and checkpoints are
+  how that is detected.
+- `src/audit/verify.ts`: `verifyAudit(text, { key?, expectedCheckpoint? })` recomputes the chain and
+  reports the first bad record with a reason: `PARSE`, `MISSING_FIELD`, `SEQ`, `INSTANCE`,
+  `PREV_MAC`, `MAC`, `CHECKPOINT`. It checks that a checkpoint's `recordCount` and `lastMac` match
+  the records before it. It never repairs the file.
+- `src/audit/writer.ts`: `AuditWriter.open` verifies an existing file and continues its chain; one
+  in-order queue (`enqueue`) serialises every append; `start` writes the `started` record and
+  throws `AuditUnavailableError` when it cannot be written (fail closed); `complete` and `fail`
+  write the terminal record; `reject` writes the single `rejected` record; `checkpoint` writes a
+  checkpoint record now; a checkpoint is written every `checkpointEvery` request records and is
+  copied to the optional `checkpointSink`. A failed append does not move `seq` or `lastMac`.
+- `src/audit/summary.ts`: counts per phase and per reason code; `formatAuditSummary` prints them.
+- `src/audit/types.ts` and `src/audit/index.ts`: record shape and exports.
+- `src/cli/main.ts`: `audit verify <file>` and `audit summary <file>`. The key comes from
+  `PG_GUARD_AUDIT_KEY` first, then from the config in the working directory. Both commands verify
+  before they report; a bad log exits with 1.
+- `src/loader/secrets.ts`: `loadAuditKey` is separate from `loadSecrets`, so `audit verify` needs
+  no database password.
+- `tests/unit/audit/{catalogue,writer,verify}.test.ts`: 51 tests; `tests/unit/cli/main.test.ts`:
+  5 new tests for the audit commands.
+
+### Choices and deviations
+
+- Record `id` is a UUID v4 (`crypto.randomUUID`), not v7 as in the source plan. Node 24/26 has no
+  ready v7 generator and v0.1 adds no dependency for it.
+- `sqlText: full` writes the whole SQL text and always adds `sqlSha256` and `sqlLength`.
+  `hash-only` writes only `sqlSha256` and `sqlLength`. This follows answered question Q5.
+- One file carries one chain for one instance. A resumed writer continues the `instanceId` of the
+  existing file; an explicit different `instanceId` for an existing file is refused with
+  `AuditIntegrityError`. The source plan put `instanceId` in the file name; v0.1 keeps the configured
+  path and puts the id in every record.
+- A failed terminal (`completed`, `error`) write also throws `AuditUnavailableError`. The caller
+  must drop the result; M6 must do that.
+- Without a key the chain is an unkeyed SHA-256. The CLI prints a warning when it verifies without
+  a key. There is no startup warning yet, because `start` is not built (M6).
+
+### Checks (local)
+
+- `pnpm check`: pass (lint, typecheck, 447 tests passed and 2 skipped, boundaries, build).
+- `pnpm format:check`: pass.
+- `pnpm test:coverage`: pass; overall 96.01% statements, 94.69% branches, 91.66% functions,
+  96.52% lines. `src/audit/`: 94.59% statements, 96.53% lines.
+
+### Fix found during the M5 commits check
+
+- `.gitignore` had `audit/`, which ignores every folder named `audit` at any depth. It hid
+  `src/audit/`, `tests/unit/audit/` and `tests/attacks/audit/` from git. It is now `/audit/`, so
+  only the runtime log folder at the repository root is ignored.
+
+### Limits and open points (M5)
+
+- Nothing writes to the audit writer in a request path yet. M6 connects validator, executor,
+  masking and audit, and must refuse a query when `start` fails and drop a result when the terminal
+  record fails.
+- No fsync per record; a host crash can lose the tail. Only a checkpoint exported to a second sink
+  detects truncation.
+- Tail truncation cannot be detected from the log file alone.
+- No mutation run for audit. The mutation gate is on the validator only.
+
+## 2026-12-22 - M6 MCP server (stdio)
+
+### Dependencies added
+
+- `@modelcontextprotocol/server@2.6.0` (runtime, exact pin) and `@modelcontextprotocol/client@2.6.0`
+  (dev, exact pin, for the in-process and spawned-stdio client tests).
+- Runtime dependencies: 6 (source plan limit: under 10).
+
+### V9 - SDK behaviour (checked with the real packages)
+
+- `McpServer.registerTool(name, { title, description, inputSchema, outputSchema, annotations }, handler)`
+  takes Zod schemas; the SDK derives the JSON Schema, rejects bad arguments with an `isError` result
+  before the handler runs, and validates `structuredContent` against `outputSchema`.
+- `registerTool` has no cache-hint field. Cache hints come from
+  `new McpServer(info, { cacheHints: { "tools/list": { ttlMs, cacheScope } } })`. Without a hint the
+  SDK sends `ttlMs: 0`; with `ttlMs: 60_000, cacheScope: "private"`, `client.listTools()` returns
+  `ttlMs: 60_000` and `cacheScope: "private"`.
+- `server/discover` is served by `createMcpHandler` and by `serveStdio`. A client created with
+  `versionNegotiation: { mode: { pin: "2026-07-28" } }` connects on the modern era
+  (`client.getProtocolEra() === "modern"`); a default client connects with the 2025 `initialize`
+  handshake against the same factory (`"legacy"`). Both call the same tools.
+- `serveStdio(factory, { onerror })` owns the stdio transport and returns a handle with `close()`.
+- In-process client wiring: `createMcpHandler(factory)` plus
+  `new StreamableHTTPClientTransport(url, { fetch: (url, init) => handler.fetch(new Request(url, init)) })`.
+
+### Code added
+
+- `src/pipeline/query.ts`: `runQuery` implements Source Appendix A: validate; rejected SQL writes one
+  `rejected` audit record; take a concurrency slot; write the `started` record (refuse if it fails);
+  execute; on error write `error`; run `prepareResult` and drop with `INTERNAL_POLICY_MISMATCH` on
+  any mismatch (audited as an error record); frame the result under `maxBytes`; write `completed`.
+  A failed terminal record drops the result with `AUDIT_UNAVAILABLE`. Accepted SQL is executed
+  unchanged. `frameQueryResult` adds the fixed untrusted-data notice and drops rows from the end
+  until the JSON text fits `maxBytes`.
+- `src/pipeline/catalog.ts`: `listTables` and `describeTable` from the compiled policy (denied
+  columns never listed), and `loadColumnMetadata` with one fixed, parameterised query
+  (`TABLE_COLUMNS_SQL`: types and nullability from `pg_catalog`).
+- `src/pipeline/semaphore.ts`: counting semaphore with a FIFO queue and wait timeout
+  (`maxConcurrent` slots; queue wait limit is `requestDeadlineMs`; a timed-out request gets
+  `SERVER_BUSY` and a `rejected` audit record).
+- `src/pipeline/start.ts`: `startRuntime` compiles the policy, runs the startup self-checks, loads
+  the catalog origin snapshot and the column metadata once, reads `server_version`, opens the audit
+  writer (continuing an existing chain), and builds the runtime. Any failure is a refusal.
+- `src/mcp/`: `createMcpServer` (server info, `tools/list` cache hint), `tools.ts` (`list_tables`,
+  `describe_table`, `query` with strict Zod input schemas, output schemas, read-only annotations and
+  static descriptions), `stdio.ts` (`serveOnStdio`), `types.ts`.
+- `src/cli/main.ts`: `start [path]` loads config and secrets, starts the runtime, prints the
+  self-check report and warnings to stderr, and serves stdio.
+- `src/index.ts`: `uncaughtException` and `unhandledRejection` handlers write one line to stderr and
+  exit with code 1 (fail closed).
+
+### Choices and deviations
+
+- Tool error shape: every tool returns its JSON in `structuredContent` (and as one text block).
+  Errors are `{ error: { code, message } }` in the same output schema union, not `isError`. The SDK
+  still returns `isError: true` for schema rejections (before the handler).
+- `serveStdio` keeps the SDK default and serves both protocol eras (2026-07-28 and 2025
+  `initialize`), so older desktop clients work. The 2026-07-28 behaviours are tested with a pinned
+  client.
+- `query` input schema caps `sql` at `maxQueryChars` and `maxRows` at the policy `maxRows`. A
+  request rejected by the SDK schema never reaches the handler and is **not audited**. The validator
+  still repeats the checks for defence in depth.
+- Only `query` calls are audited. `list_tables` and `describe_table` return policy and catalog
+  metadata only and write no audit records.
+- `describe_table` reads a snapshot of column types and nullability taken at startup. A schema
+  change needs a server restart (config is also load-once).
+- No pino logging yet: plain lines go to stderr. The `src/logging/` folder does not exist.
+- The audit `serverVersion` field is `current_setting('server_version')`.
+
+### Tests added
+
+- `tests/unit/pipeline/query.test.ts` (14): the full pipeline paths, fail-closed audit failures,
+  mismatch drop, safe errors, `maxRows` lowering, `SERVER_BUSY`, framing and trimming.
+- `tests/unit/pipeline/semaphore.test.ts` (3), `catalog.test.ts` (8), `start.test.ts` (7).
+- `tests/mcp/server.test.ts` (12): in-process client over `createMcpHandler`; modern and legacy
+  eras; `tools/list` order, annotations, schemas and cache hint; masked query; attacks with audit
+  records; audit failure; mismatch drop; input-schema rejections; metadata tools; no error leak.
+- `tests/unit/cli/main.test.ts`: 3 new tests for `start`.
+- `tests/support/mcp-fixtures.ts`: fake runtime for pipeline and MCP tests.
+- `tests/integration/mcp.test.ts` (4, PostgreSQL 18 with the role from the generated grants):
+  startup self-checks through `startRuntime`, metadata tools, masked query with audit chain
+  verification, refused attacks with audit records and unchanged data, refused start for a policy
+  that does not match the role.
+- `tests/integration/stdio.test.ts` (1, PostgreSQL 18): spawns `node dist/index.js start <config>`
+  and speaks MCP over stdio with the SDK stdio client (pinned 2026-07-28): tools, masked rows,
+  refused attack, audit chain, stderr banner with no secret. Needs `pnpm build` first.
+
+### Checks (local)
+
+- `pnpm check`: pass (lint, typecheck, boundaries, build; 494 tests passed, 2 skipped).
+- `pnpm format:check`: pass.
+- `pnpm test:coverage`: pass; overall 95.28% statements, 94.18% branches, 90.36% functions,
+  95.77% lines. `src/mcp/` has 78.57% statements in the unit run because `serveOnStdio` is only
+  exercised by the integration test (excluded from coverage).
+- `pnpm test:integration`: 38 tests in 4 files pass on PostgreSQL 16, 17 and 18 (new tests on 18).
+
+### Limits and open points (M6)
+
+- Manual test with Claude Desktop or Claude Code is not done. The stdio path is covered instead by
+  a spawned real child process with the SDK stdio client.
+- SDK input-schema rejections and the two metadata tools write no audit record.
+- No pino logger; no `src/logging/`.
+- `list_tables`, `describe_table` and the metadata snapshot are per process; one audit chain per
+  process (single-process assumption).

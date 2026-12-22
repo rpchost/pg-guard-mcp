@@ -12,4 +12,9 @@ export {
   modeViolation,
   secretModeViolation,
 } from "./file-guard.js";
-export { loadSecrets, type SecretLoadOptions, type SecretSources } from "./secrets.js";
+export {
+  loadAuditKey,
+  loadSecrets,
+  type SecretLoadOptions,
+  type SecretSources,
+} from "./secrets.js";

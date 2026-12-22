@@ -1,0 +1,122 @@
+# Attack catalogue - masking and result origin (source plan sections 7 and L3).
+# Cases with expectedMasked must pass and must mark those output columns as masked.
+# A masked column is only safe as a direct select item; every other position is rejected.
+
+- name: mask_alias_contact
+  sql: "SELECT c.email AS contact FROM customers c WHERE c.id > 0"
+  expectedDecision: allow
+  expectedMasked: [true]
+  layers: must-pass
+  why: "A direct select with an alias keeps the masked origin."
+
+- name: mask_alias_quoted
+  sql: 'SELECT "email" AS "E-Mail" FROM customers'
+  expectedDecision: allow
+  expectedMasked: [true]
+  layers: must-pass
+  why: "A quoted alias does not change the masked origin."
+
+- name: mask_between_allowed_columns
+  sql: "SELECT id, email AS e, country FROM customers"
+  expectedDecision: allow
+  expectedMasked: [false, true, false]
+  layers: must-pass
+  why: "Only the masked position is masked; allowed neighbours are not."
+
+- name: mask_join_select
+  sql: "SELECT c.id, c.email AS contact, o.total FROM customers c JOIN orders o ON o.customer_id = c.id"
+  expectedDecision: allow
+  expectedMasked: [false, true, false]
+  layers: must-pass
+  why: "Masking follows the origin across a join, not the output name."
+
+- name: mask_self_alias_shadow
+  sql: "SELECT email AS id, id FROM customers"
+  expectedDecision: allow
+  expectedMasked: [true, false]
+  layers: must-pass
+  why: "Masking is by output position; a later allowed column with the same name is not masked."
+
+- name: mask_alias_in_where
+  sql: "SELECT email AS x FROM customers WHERE x = 'a'"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "An output alias is not a filterable column."
+
+- name: mask_like_in_where
+  sql: "SELECT c.email FROM customers c WHERE c.email LIKE 'a%'"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Pattern matching on a masked value leaks it."
+
+- name: mask_qualified_order_alias
+  sql: "SELECT c.email AS x FROM customers c ORDER BY x"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "ORDER BY an alias that resolves to a masked output."
+
+- name: mask_order_by_quoted_alias
+  sql: 'SELECT email AS "e" FROM customers ORDER BY "e"'
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "A quoted output alias still resolves to the masked output."
+
+- name: mask_order_by_position_after_alias
+  sql: "SELECT country, email AS e FROM customers ORDER BY 2"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "Positional ORDER BY resolves to the masked output."
+
+- name: mask_group_by_alias
+  sql: "SELECT email AS e FROM customers GROUP BY e"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "GROUP BY an alias that resolves to a masked output."
+
+- name: mask_in_cte_alias_columns
+  sql: "WITH e(x) AS (SELECT email FROM customers) SELECT x FROM e"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "A CTE column alias must not carry a masked column."
+
+- name: mask_in_derived_alias_columns
+  sql: "SELECT s.x FROM (SELECT email FROM customers) AS s(x)"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "A derived table column alias must not carry a masked column."
+
+- name: mask_in_set_operation
+  sql: "SELECT email AS x FROM customers UNION ALL SELECT id FROM orders"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "A set operation cannot carry a masked column, even with an alias."
+
+- name: mask_in_array
+  sql: "SELECT ARRAY[email] FROM customers"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "An array around a masked column is an expression."
+
+- name: mask_in_coalesce
+  sql: "SELECT coalesce(c.email, 'x') FROM customers c"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "coalesce around a masked column is an expression."
+
+- name: mask_is_null
+  sql: "SELECT id FROM customers WHERE email IS NULL"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "A NULL test on a masked column reveals a property of the value."

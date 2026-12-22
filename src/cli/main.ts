@@ -1,5 +1,8 @@
 import type { Config } from "../config/index.js";
-import { ConfigLoadError, loadConfig, loadSecrets } from "../loader/index.js";
+import { formatAuditSummary, readAuditFile, summarizeAudit, verifyAudit } from "../audit/index.js";
+import { ConfigLoadError, loadAuditKey, loadConfig, loadSecrets } from "../loader/index.js";
+import { serveOnStdio } from "../mcp/index.js";
+import { startRuntime } from "../pipeline/index.js";
 import { compilePolicy, generateGrantsSql, type CompiledPolicy } from "../policy/index.js";
 
 export const PROGRAM_NAME = "pg-guard-mcp";
@@ -9,10 +12,10 @@ const USAGE = `Usage: ${PROGRAM_NAME} <command>
 Commands:
   config check [path]     Validate the config file and secret sources
   generate-grants [path]  Print the SQL script for the restricted database role
+  audit verify <file>     Check the audit chain and report the first bad record
+  audit summary <file>    Print record counts per phase and reason code
+  start [path]            Run the MCP server on stdio (runs the startup self-checks first)
   help                    Show this help
-
-Later milestones:
-  start, audit verify, audit summary
 `;
 
 export interface CliContext {
@@ -135,6 +138,115 @@ async function runGenerateGrants(
   return 0;
 }
 
+async function runStart(
+  args: readonly string[],
+  context: CliContext,
+  writers: Writers,
+): Promise<number> {
+  const pathArg = args[0];
+  const loaded = await loadConfig(pathArg, {
+    ...(context.cwd !== undefined ? { cwd: context.cwd } : {}),
+    ...(context.platform !== undefined ? { platform: context.platform } : {}),
+  });
+  const secrets = await loadSecrets(loaded.config, {
+    ...(context.env !== undefined ? { env: context.env } : {}),
+    ...(context.platform !== undefined ? { platform: context.platform } : {}),
+  });
+  const started = await startRuntime(loaded.config, secrets);
+  if (started.report.length > 0) writers.err(`${started.report}\n`);
+  for (const warning of started.warnings) {
+    writers.err(`Warning: ${warning}\n`);
+  }
+  if (!started.ok) {
+    writers.err(`${PROGRAM_NAME}: ${started.error}\n`);
+    return 1;
+  }
+  const handle = serveOnStdio(started.runtime, { onError: writers.err });
+  const shutdown = (): void => {
+    void handle.close().finally(() => {
+      void started.runtime.close();
+    });
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  writers.err(`${PROGRAM_NAME}: MCP server is listening on stdio\n`);
+  return 0;
+}
+
+async function runAuditVerifyKey(context: CliContext): Promise<string | undefined> {
+  const env = context.env ?? process.env;
+  const direct = env.PG_GUARD_AUDIT_KEY;
+  if (direct !== undefined && direct.length > 0) return direct;
+  try {
+    const loaded = await loadConfig(undefined, {
+      ...(context.cwd !== undefined ? { cwd: context.cwd } : {}),
+      ...(context.platform !== undefined ? { platform: context.platform } : {}),
+    });
+    return await loadAuditKey(loaded.config, {
+      env,
+      ...(context.platform !== undefined ? { platform: context.platform } : {}),
+    });
+  } catch {
+    // No usable config in the working directory: verify without a key and tell the user.
+    return undefined;
+  }
+}
+
+function auditFileArg(args: readonly string[], command: string, writers: Writers): string | null {
+  const file = args[0];
+  if (file === undefined) {
+    writers.err(`${PROGRAM_NAME}: usage: ${PROGRAM_NAME} audit ${command} <file>\n`);
+    return null;
+  }
+  return file;
+}
+
+async function runAuditVerify(
+  args: readonly string[],
+  context: CliContext,
+  writers: Writers,
+): Promise<number> {
+  const file = auditFileArg(args, "verify", writers);
+  if (file === null) return 1;
+  const text = await readAuditFile(file);
+  const key = await runAuditVerifyKey(context);
+  const result = verifyAudit(text, key === undefined ? {} : { key });
+  if (!result.ok) {
+    writers.err(
+      `${PROGRAM_NAME}: audit FAILED at record ${String(result.index)}: ${result.reason}\n`,
+    );
+    return 1;
+  }
+  const mode = key === undefined ? "unkeyed" : "keyed";
+  writers.out(`Audit OK: ${String(result.records.length)} records, chain intact (${mode})\n`);
+  if (key === undefined) {
+    writers.err(
+      `${PROGRAM_NAME}: warning: no audit key found (PG_GUARD_AUDIT_KEY or config); an unkeyed check finds accidental damage only\n`,
+    );
+  }
+  return 0;
+}
+
+async function runAuditSummary(
+  args: readonly string[],
+  context: CliContext,
+  writers: Writers,
+): Promise<number> {
+  const file = auditFileArg(args, "summary", writers);
+  if (file === null) return 1;
+  const text = await readAuditFile(file);
+  const key = await runAuditVerifyKey(context);
+  const result = verifyAudit(text, key === undefined ? {} : { key });
+  if (!result.ok) {
+    writers.err(
+      `${PROGRAM_NAME}: audit FAILED at record ${String(result.index)}: ${result.reason}\n`,
+    );
+    return 1;
+  }
+  writers.out(formatAuditSummary(summarizeAudit(result.records)));
+  return 0;
+}
+
 export async function main(argv: readonly string[], context: CliContext = {}): Promise<number> {
   const writers: Writers = {
     out: context.stdout ?? writeProcessStdout,
@@ -155,11 +267,21 @@ export async function main(argv: readonly string[], context: CliContext = {}): P
       const args = subcommand === undefined ? [] : [subcommand, ...rest];
       return await runGenerateGrants(args, context, writers);
     }
+    if (command === "audit" && subcommand === "verify") {
+      return await runAuditVerify(rest, context, writers);
+    }
+    if (command === "audit" && subcommand === "summary") {
+      return await runAuditSummary(rest, context, writers);
+    }
+    if (command === "start") {
+      const args = subcommand === undefined ? [] : [subcommand, ...rest];
+      return await runStart(args, context, writers);
+    }
   } catch (error) {
     return reportError(error, writers);
   }
 
-  if (command === "start" || command === "audit" || command === "config") {
+  if (command === "audit" || command === "config") {
     writers.err(
       `${PROGRAM_NAME}: the command "${command}${subcommand !== undefined ? ` ${subcommand}` : ""}" is not available yet. Run "${PROGRAM_NAME} help".\n`,
     );

@@ -1,3 +1,10 @@
+export {
+  CATALOG_ORIGINS_SQL,
+  loadCatalogOrigins,
+  originKey,
+  type CatalogOrigin,
+  type CatalogOriginMap,
+} from "./catalog-origins.js";
 export { BYTE_OVERHEAD, executeQuery, type ExecutorDeps } from "./executor.js";
 export { mapDatabaseError, safeFailure } from "./errors.js";
 export { buildClientConfig, PgSession, PgSessionFactory, RAW_TYPES } from "./pg-session.js";
@@ -22,5 +29,6 @@ export type {
   QueryExecutionFailure,
   QueryExecutionOutcome,
   QueryExecutionSuccess,
+  ResultField,
   SafeErrorCode,
 } from "./types.js";

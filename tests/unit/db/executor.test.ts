@@ -49,6 +49,10 @@ describe("query executor", () => {
       ["2", null],
     ]);
     expect(success.columns).toEqual(["id", "email"]);
+    expect(success.fields).toEqual([
+      { name: "id", tableId: 0, columnId: 0 },
+      { name: "email", tableId: 0, columnId: 0 },
+    ]);
     expect(success.rowCount).toBe(2);
     expect(success.truncated).toBe(false);
 
@@ -142,7 +146,11 @@ describe("query executor", () => {
       if (!(session instanceof FakeSession)) throw new Error("expected a fake session");
       session.fetchRows = () => {
         session.bytesListener?.(1024 + BYTE_OVERHEAD + 1);
-        return Promise.resolve({ rows: [["big"]], columns: ["v"] });
+        return Promise.resolve({
+          rows: [["big"]],
+          columns: ["v"],
+          fields: [{ name: "v", tableId: 0, columnId: 0 }],
+        });
       };
       return session;
     };

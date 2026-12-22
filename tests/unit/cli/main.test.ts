@@ -1,7 +1,8 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { AuditWriter } from "../../../src/audit/index.js";
 import { main, PROGRAM_NAME } from "../../../src/cli/main.js";
 import { FULL_CONFIG_YAML, minimalConfigObject } from "../../support/config-fixtures.js";
 
@@ -66,7 +67,7 @@ describe("cli main", () => {
   });
 
   it("returns 1 for commands that belong to later milestones", async () => {
-    for (const argv of [["start"], ["audit", "verify"], ["audit"], ["config"]]) {
+    for (const argv of [["audit"], ["audit", "bogus"], ["config"]]) {
       const { err, context } = capture();
       await expect(main(argv, context)).resolves.toBe(1);
       expect(err.join("")).toContain("not available yet");
@@ -199,5 +200,153 @@ describe("cli main", () => {
     expect(code).toBe(1);
     expect(out).toEqual([]);
     expect(err.join("")).toContain("config file not found");
+  });
+
+  it("fails start when the config file is missing", async () => {
+    const dir = await makeTempDir();
+    const { out, err, context } = capture();
+
+    const code = await main(["start", join(dir, "none.yaml")], { ...context, env: {} });
+
+    expect(code).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("")).toContain("config file not found");
+  });
+
+  it("fails start when a required secret is missing", async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, "pg-guard.config.yaml");
+    await writeFile(file, FULL_CONFIG_YAML, "utf8");
+    const { out, err, context } = capture();
+
+    const code = await main(["start", file], { ...context, env: {} });
+
+    expect(code).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("")).toContain("database password environment variable is not set");
+  });
+
+  it("mentions start in the help text", async () => {
+    const { out, context } = capture();
+    await expect(main(["help"], context)).resolves.toBe(0);
+    expect(out.join("")).toContain("start [path]");
+  });
+
+  it("prints usage when audit verify or summary has no file", async () => {
+    for (const argv of [
+      ["audit", "verify"],
+      ["audit", "summary"],
+    ]) {
+      const { out, err, context } = capture();
+      await expect(main(argv, { ...context, env: {} })).resolves.toBe(1);
+      expect(out).toEqual([]);
+      expect(err.join("")).toContain("usage");
+    }
+  });
+
+  it("verifies and summarizes a keyed audit log with the key from the environment", async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, "audit.jsonl");
+    const writer = await AuditWriter.open({
+      path: file,
+      key: "cli-audit-key",
+      sqlText: "full",
+      checkpointEvery: 100,
+    });
+    await writer.reject({
+      traceId: "t1",
+      tool: "query",
+      sql: "SELECT ssn FROM customers",
+      reasonCode: "COLUMN_DENIED",
+    });
+    await writer.reject({
+      traceId: "t2",
+      tool: "query",
+      sql: "SELECT 1",
+      reasonCode: "PARSE_ERROR",
+    });
+    await writer.close();
+    const env = { PG_GUARD_AUDIT_KEY: "cli-audit-key" };
+
+    const verify = capture();
+    const code = await main(["audit", "verify", file], { ...verify.context, env });
+    expect(code).toBe(0);
+    expect(verify.err).toEqual([]);
+    expect(verify.out.join("")).toContain("Audit OK: 2 records, chain intact (keyed)");
+
+    const summary = capture();
+    const summaryCode = await main(["audit", "summary", file], { ...summary.context, env });
+    expect(summaryCode).toBe(0);
+    expect(summary.out.join("")).toContain("Records: 2");
+    expect(summary.out.join("")).toContain("  COLUMN_DENIED: 1");
+    expect(summary.out.join("")).not.toContain("SELECT");
+  });
+
+  it("fails audit verify and summary for a tampered log", async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, "audit.jsonl");
+    const writer = await AuditWriter.open({
+      path: file,
+      key: "cli-audit-key",
+      sqlText: "full",
+      checkpointEvery: 100,
+    });
+    await writer.reject({
+      traceId: "t1",
+      tool: "query",
+      sql: "SELECT 1",
+      reasonCode: "PARSE_ERROR",
+    });
+    await writer.close();
+    const text = await readFile(file, "utf8");
+    await writeFile(file, text.replace("PARSE_ERROR", "OK"), "utf8");
+    const env = { PG_GUARD_AUDIT_KEY: "cli-audit-key" };
+
+    const verify = capture();
+    expect(await main(["audit", "verify", file], { ...verify.context, env })).toBe(1);
+    expect(verify.err.join("")).toContain("audit FAILED at record 1: MAC");
+
+    const summary = capture();
+    expect(await main(["audit", "summary", file], { ...summary.context, env })).toBe(1);
+    expect(summary.out).toEqual([]);
+  });
+
+  it("verifies an unkeyed log and warns that the check has no key", async () => {
+    const dir = await makeTempDir();
+    const file = join(dir, "audit.jsonl");
+    const writer = await AuditWriter.open({
+      path: file,
+      sqlText: "full",
+      checkpointEvery: 100,
+    });
+    await writer.reject({
+      traceId: "t1",
+      tool: "query",
+      sql: "SELECT 1",
+      reasonCode: "PARSE_ERROR",
+    });
+    await writer.close();
+
+    const verify = capture();
+    const code = await main(["audit", "verify", file], {
+      ...verify.context,
+      cwd: dir,
+      env: {},
+    });
+    expect(code).toBe(0);
+    expect(verify.out.join("")).toContain("chain intact (unkeyed)");
+    expect(verify.err.join("")).toContain("no audit key");
+  });
+
+  it("reports a safe error when the audit file is missing", async () => {
+    const dir = await makeTempDir();
+    const { out, err, context } = capture();
+    const code = await main(["audit", "verify", join(dir, "missing.jsonl")], {
+      ...context,
+      env: {},
+    });
+    expect(code).toBe(1);
+    expect(out).toEqual([]);
+    expect(err.join("")).toContain("cannot read the audit log file");
   });
 });

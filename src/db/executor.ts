@@ -98,6 +98,11 @@ export async function executeQuery(
     const fetch = async (): Promise<{
       rows: readonly (readonly (string | null)[])[];
       columns: readonly string[];
+      fields: readonly {
+        readonly name: string;
+        readonly tableId: number;
+        readonly columnId: number;
+      }[];
     }> => {
       await session.execute("BEGIN READ ONLY");
       await session.execute(`SET LOCAL statement_timeout = ${String(limits.statementTimeoutMs)}`);
@@ -119,6 +124,7 @@ export async function executeQuery(
     return {
       ok: true,
       columns: [...batch.columns],
+      fields: batch.fields.map((field) => ({ ...field })),
       rows,
       rowCount: rows.length,
       truncated,
