@@ -394,7 +394,12 @@ lower(country) FROM customers` failed with `INTERNAL_POLICY_MISMATCH`; (b) the v
     Not done in M8: npm publish and the `v0.1.0` release tag (maintainer step), the 10 to 15 s demo
     GIF, the manual desktop MCP client test, the launch article and directory submissions.
 12. After each milestone: update the status table in section 7 and tell Joseph what changed and what differs from the source plan.
-13. On 2026-12-22 three M7 gates were added locally: CI runs the unit tests with coverage
+13. On 2026-12-22 the first CI run of the coverage gate failed on two unhandled
+    `FileHandle` errors from `tests/unit/audit/writer.test.ts`. Cause: `AuditWriter.open` threw on
+    a refused resume (bad chain, different instance id) without closing the audit file it had
+    opened. Fix: close the owned sink before the rethrow, with a spy test that checks the close.
+    `pnpm test:coverage` now passes with no unhandled errors.
+14. On 2026-12-22 three M7 gates were added locally: CI runs the unit tests with coverage
     (`pnpm test:coverage`, thresholds 90% in `vitest.config.ts`), `pnpm mutation` mutates all
     validator files (`src/sql/validator/*.ts` without `types.ts` and `index.ts`, break at 80%,
     JSON report in `reports/mutation/`; run: 80.62% over 6 files in 28m07s), and

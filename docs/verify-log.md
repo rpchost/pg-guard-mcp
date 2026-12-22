@@ -973,3 +973,48 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
 - `pnpm format:check`: pass.
 - Not run: `pnpm check` in full, because no source file changed in this step. The unit tests ran
   through the coverage command.
+## 2026-12-22 - Fix after the first CI coverage run
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
+
+### What CI showed
+
+The new "Test with coverage gate" step ran all 27 test files and all tests passed, but the job
+failed with exit code 1. Vitest reported two unhandled errors from
+`tests/unit/audit/writer.test.ts`:
+
+```
+Error: A FileHandle object was closed during garbage collection. This used to be allowed
+with a deprecation warning but is now considered an error. Please close FileHandle objects
+explicitly. File descriptor: 22 (/tmp/pg-guard-audit-ci5gK4/audit.jsonl)
+```
+
+The coverage numbers were above the gate (95.23% statements, 95.99% lines). The failure came
+from the unhandled errors only.
+
+### Cause
+
+This was a real defect, not a test defect. `AuditWriter.open` opens the audit file first, then
+reads and verifies the existing chain. When the chain does not verify, or when the file belongs
+to a different instance id, it threw without closing the file handle it had just opened. The
+handle stayed open until the garbage collector ran, and Node 24 and later treat that as an error.
+The two tests that check a refused resume were the ones that leaked. On Windows the garbage
+collector did not run during the test run, so the local run passed.
+
+### Fix
+
+- `src/audit/writer.ts`: the resume and verify block is wrapped in `try`/`catch`. On an error the
+  writer closes the file sink it owns (`FileAuditSink.close`), then rethrows the same error. A sink
+  passed in by the caller is not closed.
+- `tests/unit/audit/writer.test.ts`: the "refuses a second instance id" test spies on
+  `FileAuditSink.prototype.close` and expects exactly one call, so the leak cannot return.
+
+### Checks run
+
+- `pnpm test:coverage`: pass, exit 0. No unhandled errors. 27 test files, 513 passed, 3 skipped.
+  Coverage 94.96% statements, 93.33% branches, 92.12% functions, 95.73% lines.
+- `pnpm exec vitest run tests/unit/audit/writer.test.ts`: pass (14 passed, 1 skipped).
+- `pnpm check`: pass.
+- `pnpm lint`, `pnpm format:check`: pass.
+- Not re-run: `pnpm mutation` (28 minutes). The change is in `src/audit/`, which is not in the
+  mutation set.

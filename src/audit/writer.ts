@@ -109,35 +109,49 @@ export class AuditWriter {
     let requestCount = 0;
     let instanceId = options.instanceId ?? randomUUID();
 
-    if (resume) {
-      let text = "";
-      try {
-        text = await readFile(options.path, "utf8");
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-          throw new AuditUnavailableError("cannot read the audit log file");
-        }
-      }
-      if (text.trim().length > 0) {
-        const result = verifyAudit(text, options.key === undefined ? {} : { key: options.key });
-        if (!result.ok) {
-          throw new AuditIntegrityError(
-            `existing audit log does not verify at record ${String(result.index)} (${result.reason})`,
-          );
-        }
-        // One file carries one chain for one instance. A resumed writer continues the
-        // same instance id; a different explicit id is a second chain in one file, refused here.
-        const fileInstanceId = result.records[0]?.instanceId;
-        if (fileInstanceId !== undefined) {
-          if (options.instanceId !== undefined && options.instanceId !== fileInstanceId) {
-            throw new AuditIntegrityError("existing audit log belongs to a different instance id");
+    // A refused open must not leak the file handle: close the sink we opened before we throw.
+    try {
+      if (resume) {
+        let text = "";
+        try {
+          text = await readFile(options.path, "utf8");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+            throw new AuditUnavailableError("cannot read the audit log file");
           }
-          instanceId = fileInstanceId;
         }
-        seq = result.records.length;
-        lastMac = result.lastMac;
-        requestCount = result.recordCount;
+        if (text.trim().length > 0) {
+          const result = verifyAudit(text, options.key === undefined ? {} : { key: options.key });
+          if (!result.ok) {
+            throw new AuditIntegrityError(
+              `existing audit log does not verify at record ${String(result.index)} (${result.reason})`,
+            );
+          }
+          // One file carries one chain for one instance. A resumed writer continues the
+          // same instance id; a different explicit id is a second chain in one file, refused here.
+          const fileInstanceId = result.records[0]?.instanceId;
+          if (fileInstanceId !== undefined) {
+            if (options.instanceId !== undefined && options.instanceId !== fileInstanceId) {
+              throw new AuditIntegrityError(
+                "existing audit log belongs to a different instance id",
+              );
+            }
+            instanceId = fileInstanceId;
+          }
+          seq = result.records.length;
+          lastMac = result.lastMac;
+          requestCount = result.recordCount;
+        }
       }
+    } catch (error) {
+      if (sink instanceof FileAuditSink) {
+        try {
+          await sink.close();
+        } catch {
+          // The open error is the error to report.
+        }
+      }
+      throw error;
     }
 
     const resolved: ResolvedOptions = {

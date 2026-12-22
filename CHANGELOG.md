@@ -43,9 +43,14 @@ First release. A local stdio MCP server for PostgreSQL 16, 17 and 18.
   `docs/function-allowlist.md` and README attack summary; threat model, security design,
   architecture, policy reference, security review checklist, verification log.
 - **Engineering**: strict TypeScript, ESLint type-checked, Prettier, Vitest with 90% coverage
-  thresholds, fast-check property tests, dependency-cruiser boundaries, Stryker config for the
-  validator, CI on Node 24 and 26 with integration tests on PostgreSQL 16, 17 and 18, release
-  workflow with npm provenance.
+  thresholds, fast-check property tests, dependency-cruiser boundaries, Stryker mutation run over
+  all validator files, CI on Node 24 and 26 with a coverage gate and integration tests on
+  PostgreSQL 16, 17 and 18, nightly fuzz workflow, release workflow with npm provenance.
+
+### Fixed
+
+- The audit writer closed the audit file handle when startup refuses an existing file (a bad chain
+  or a different instance id). The leaked handle became an unhandled error in Node 24 and later.
 
 ### Security
 

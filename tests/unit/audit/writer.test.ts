@@ -1,13 +1,14 @@
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AuditIntegrityError,
   AuditIoError,
   auditFileModeViolation,
   AuditUnavailableError,
   AuditWriter,
+  FileAuditSink,
   summarizeAudit,
   verifyAudit,
 } from "../../../src/audit/index.js";
@@ -23,6 +24,7 @@ async function makeTempDir(): Promise<string> {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop();
     if (dir !== undefined) await rm(dir, { recursive: true, force: true });
@@ -275,6 +277,9 @@ describe("audit writer", () => {
     await first.complete(handle, OUTCOME);
     await first.close();
 
+    // A refused open must close the file handle it opened (a leaked handle is an unhandled
+    // error at garbage collection in Node 24 and later).
+    const close = vi.spyOn(FileAuditSink.prototype, "close");
     await expect(
       AuditWriter.open({
         path,
@@ -284,6 +289,7 @@ describe("audit writer", () => {
         instanceId: "inst-2",
       }),
     ).rejects.toBeInstanceOf(AuditIntegrityError);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("refuses to append to an existing file that does not verify", async () => {
