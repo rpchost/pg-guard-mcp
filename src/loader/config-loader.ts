@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { configSchema, formatIssues, type Config } from "../config/index.js";
@@ -21,10 +21,14 @@ export interface LoadedConfig {
   readonly config: Config;
 }
 
+/**
+ * Read a config file through one open handle: check the mode and size on that same handle,
+ * then read from it. A path swap between a separate stat and read cannot change the file.
+ */
 async function readConfigText(filePath: string, platform: NodeJS.Platform): Promise<string> {
-  let info;
+  let handle: FileHandle;
   try {
-    info = await stat(filePath);
+    handle = await open(filePath, "r");
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === "ENOENT") {
@@ -32,26 +36,49 @@ async function readConfigText(filePath: string, platform: NodeJS.Platform): Prom
     }
     throw new ConfigLoadError("CONFIG_UNREADABLE", `cannot read config file: ${filePath}`);
   }
-  if (!info.isFile()) {
-    throw new ConfigLoadError("CONFIG_UNREADABLE", `config path is not a file: ${filePath}`);
-  }
-  const violation = modeViolation(info.mode, platform);
-  if (violation !== null) {
-    throw new ConfigLoadError(
-      "CONFIG_PERMISSIONS",
-      `config file refused: ${violation}: ${filePath}`,
-    );
-  }
-  if (info.size > MAX_CONFIG_BYTES) {
-    throw new ConfigLoadError(
-      "CONFIG_TOO_LARGE",
-      `config file is larger than ${String(MAX_CONFIG_BYTES)} bytes: ${filePath}`,
-    );
-  }
   try {
-    return await readFile(filePath, "utf8");
-  } catch {
-    throw new ConfigLoadError("CONFIG_UNREADABLE", `cannot read config file: ${filePath}`);
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      throw new ConfigLoadError("CONFIG_UNREADABLE", `cannot read config file: ${filePath}`);
+    }
+    if (!info.isFile()) {
+      throw new ConfigLoadError("CONFIG_UNREADABLE", `config path is not a file: ${filePath}`);
+    }
+    const violation = modeViolation(info.mode, platform);
+    if (violation !== null) {
+      throw new ConfigLoadError(
+        "CONFIG_PERMISSIONS",
+        `config file refused: ${violation}: ${filePath}`,
+      );
+    }
+    if (info.size > MAX_CONFIG_BYTES) {
+      throw new ConfigLoadError(
+        "CONFIG_TOO_LARGE",
+        `config file is larger than ${String(MAX_CONFIG_BYTES)} bytes: ${filePath}`,
+      );
+    }
+    let text: string;
+    try {
+      text = await handle.readFile("utf8");
+    } catch {
+      throw new ConfigLoadError("CONFIG_UNREADABLE", `cannot read config file: ${filePath}`);
+    }
+    // The file can grow after the stat. Check the bytes actually read too.
+    if (Buffer.byteLength(text, "utf8") > MAX_CONFIG_BYTES) {
+      throw new ConfigLoadError(
+        "CONFIG_TOO_LARGE",
+        `config file is larger than ${String(MAX_CONFIG_BYTES)} bytes: ${filePath}`,
+      );
+    }
+    return text;
+  } finally {
+    try {
+      await handle.close();
+    } catch {
+      // Closing a read handle must not change the load result.
+    }
   }
 }
 

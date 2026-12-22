@@ -70,6 +70,7 @@ describe("query executor", () => {
     expect(session.fetchCalls).toEqual([{ sql: SQL, maxRows: basePolicy.limits.maxRows + 1 }]);
     expect(session.commands).toEqual([
       "BEGIN READ ONLY",
+      'SET LOCAL search_path = "pg_catalog", "public", "pg_temp"',
       "SET LOCAL statement_timeout = 5000",
       "SET LOCAL lock_timeout = 5000",
       "SET LOCAL idle_in_transaction_session_timeout = 10000",
@@ -101,6 +102,40 @@ describe("query executor", () => {
     expect(commands).toContain("SET LOCAL statement_timeout = 1234");
     expect(commands).toContain("SET LOCAL lock_timeout = 1234");
     expect(commands).toContain("SET LOCAL idle_in_transaction_session_timeout = 5678");
+  });
+
+  it("pins search_path from the compiled policy, never from the role setting", async () => {
+    const policy: CompiledPolicy = {
+      ...basePolicy,
+      policy: {
+        ...basePolicy.policy,
+        defaultSchema: "sales",
+        searchPath: ["pg_catalog", "sales", "pg_temp"],
+      },
+    };
+    const factory = new FakeSessionFactory();
+    expectSuccess(await executeQuery(SQL, policy, undefined, { factory }));
+    const commands = factory.sessions[0]?.commands ?? [];
+    expect(commands).toContain('SET LOCAL search_path = "pg_catalog", "sales", "pg_temp"');
+    const begin = commands.indexOf("BEGIN READ ONLY");
+    const searchPath = commands.indexOf('SET LOCAL search_path = "pg_catalog", "sales", "pg_temp"');
+    const fetchIndex = commands.length;
+    expect(begin).toBeGreaterThanOrEqual(0);
+    expect(searchPath).toBeGreaterThan(begin);
+    expect(searchPath).toBeLessThan(fetchIndex);
+  });
+
+  it("returns QUERY_TIMEOUT when connect hangs past the Node deadline", async () => {
+    const policy = withLimits({ requestDeadlineMs: 15 });
+    const factory = new FakeSessionFactory({ connectHanging: true });
+    const started = Date.now();
+    const failure = expectFailure(await executeQuery(SQL, policy, undefined, { factory }));
+    expect(failure.code).toBe("QUERY_TIMEOUT");
+    expect(Date.now() - started).toBeLessThan(2000);
+    const session = factory.sessions[0];
+    expect(session?.destroyed).toBe(true);
+    expect(session?.closed).toBe(true);
+    expect(session?.fetchCalls).toEqual([]);
   });
 
   it("maps a fetch error to a safe failure and still rolls back", async () => {

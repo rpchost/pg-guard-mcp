@@ -15,6 +15,8 @@ export interface FakeSessionBehaviour {
   fetchError?: Error;
   rollbackError?: Error;
   hanging?: boolean;
+  /** connect never settles until destroy() rejects it. */
+  connectHanging?: boolean;
   onFetch?: () => void;
 }
 
@@ -46,6 +48,11 @@ export class FakeSession implements DbSession {
   async connect(): Promise<void> {
     await Promise.resolve();
     if (this.behaviour.connectError !== undefined) throw this.behaviour.connectError;
+    if (this.behaviour.connectHanging === true) {
+      return new Promise<void>((_resolve, reject) => {
+        this.rejectPending = reject;
+      });
+    }
     this.connected = true;
   }
 

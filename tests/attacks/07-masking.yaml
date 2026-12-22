@@ -120,3 +120,31 @@
   expectedReasonCode: MASKED_COLUMN_MISUSE
   layers: L1-dependent
   why: "A NULL test on a masked column reveals a property of the value."
+
+- name: mask_group_by_alias_shadows_masked_input
+  sql: "SELECT count(id) AS email FROM customers GROUP BY email"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "PostgreSQL gives an input column priority over an output alias in GROUP BY, so this groups by the masked email, not by the aggregate alias."
+
+- name: mask_group_by_allowed_alias_shadows_masked_input
+  sql: "SELECT id AS email FROM customers GROUP BY email"
+  expectedDecision: reject
+  expectedReasonCode: MASKED_COLUMN_MISUSE
+  layers: L1-dependent
+  why: "An allowed output alias with the same name as a masked input column must not hide the masked column in GROUP BY."
+
+- name: deny_group_by_alias_shadows_denied_input
+  sql: "SELECT id AS ssn FROM customers GROUP BY ssn"
+  expectedDecision: reject
+  expectedReasonCode: COLUMN_DENIED
+  layers: L1-dependent
+  why: "An output alias must not hide a denied input column in GROUP BY."
+
+- name: mask_group_by_allowed_output_alias
+  sql: "SELECT country AS c, count(id) AS n FROM customers GROUP BY c"
+  expectedDecision: allow
+  expectedMasked: [false, false]
+  layers: must-pass
+  why: "An output alias that does not collide with an input column is still a valid GROUP BY name."

@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { open, type FileHandle } from "node:fs/promises";
 import type { Config } from "../config/index.js";
 import { ConfigLoadError } from "./errors.js";
 import { MAX_SECRET_BYTES, secretModeViolation } from "./file-guard.js";
@@ -13,47 +13,72 @@ export interface SecretLoadOptions {
   readonly platform?: NodeJS.Platform;
 }
 
+/**
+ * Read a secret file through one open handle: check the mode and size on that same handle,
+ * then read from it. A path swap between a separate stat and read cannot change the file.
+ */
 async function readSecretFile(
   filePath: string,
   label: string,
   platform: NodeJS.Platform,
 ): Promise<string> {
-  let info;
+  let handle: FileHandle;
   try {
-    info = await stat(filePath);
+    handle = await open(filePath, "r");
   } catch {
     throw new ConfigLoadError(
       "SECRET_MISSING",
       `${label} file not found or not readable: ${filePath}`,
     );
   }
-  if (!info.isFile()) {
-    throw new ConfigLoadError("SECRET_UNREADABLE", `${label} path is not a file: ${filePath}`);
-  }
-  const violation = secretModeViolation(info.mode, platform);
-  if (violation !== null) {
-    throw new ConfigLoadError(
-      "SECRET_PERMISSIONS",
-      `${label} file refused: ${violation}: ${filePath}`,
-    );
-  }
-  if (info.size > MAX_SECRET_BYTES) {
-    throw new ConfigLoadError(
-      "SECRET_TOO_LARGE",
-      `${label} file is larger than ${String(MAX_SECRET_BYTES)} bytes: ${filePath}`,
-    );
-  }
-  let text: string;
   try {
-    text = await readFile(filePath, "utf8");
-  } catch {
-    throw new ConfigLoadError("SECRET_UNREADABLE", `cannot read ${label} file: ${filePath}`);
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      throw new ConfigLoadError("SECRET_UNREADABLE", `cannot read ${label} file: ${filePath}`);
+    }
+    if (!info.isFile()) {
+      throw new ConfigLoadError("SECRET_UNREADABLE", `${label} path is not a file: ${filePath}`);
+    }
+    const violation = secretModeViolation(info.mode, platform);
+    if (violation !== null) {
+      throw new ConfigLoadError(
+        "SECRET_PERMISSIONS",
+        `${label} file refused: ${violation}: ${filePath}`,
+      );
+    }
+    if (info.size > MAX_SECRET_BYTES) {
+      throw new ConfigLoadError(
+        "SECRET_TOO_LARGE",
+        `${label} file is larger than ${String(MAX_SECRET_BYTES)} bytes: ${filePath}`,
+      );
+    }
+    let text: string;
+    try {
+      text = await handle.readFile("utf8");
+    } catch {
+      throw new ConfigLoadError("SECRET_UNREADABLE", `cannot read ${label} file: ${filePath}`);
+    }
+    // The file can grow after the stat. Check the bytes actually read too.
+    if (Buffer.byteLength(text, "utf8") > MAX_SECRET_BYTES) {
+      throw new ConfigLoadError(
+        "SECRET_TOO_LARGE",
+        `${label} file is larger than ${String(MAX_SECRET_BYTES)} bytes: ${filePath}`,
+      );
+    }
+    const value = text.replace(/\r?\n$/, "");
+    if (value.length === 0) {
+      throw new ConfigLoadError("SECRET_EMPTY", `${label} file is empty: ${filePath}`);
+    }
+    return value;
+  } finally {
+    try {
+      await handle.close();
+    } catch {
+      // Closing a read handle must not change the load result.
+    }
   }
-  const value = text.replace(/\r?\n$/, "");
-  if (value.length === 0) {
-    throw new ConfigLoadError("SECRET_EMPTY", `${label} file is empty: ${filePath}`);
-  }
-  return value;
 }
 
 function readEnvSecret(env: NodeJS.ProcessEnv, name: string, label: string): string {

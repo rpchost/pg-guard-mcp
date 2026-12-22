@@ -1,9 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   AuditIntegrityError,
+  AuditIoError,
+  auditFileModeViolation,
   AuditUnavailableError,
   AuditWriter,
   summarizeAudit,
@@ -304,4 +306,26 @@ describe("audit writer", () => {
       AuditWriter.open({ path, key: KEY, sqlText: "full", checkpointEvery: 100 }),
     ).rejects.toBeInstanceOf(AuditIntegrityError);
   });
+
+  it("flags loose POSIX permissions on an audit file", () => {
+    expect(auditFileModeViolation(0o100600, "linux")).toBeNull();
+    expect(auditFileModeViolation(0o100640, "linux")).toBeNull();
+    expect(auditFileModeViolation(0o100644, "linux")).not.toBeNull();
+    expect(auditFileModeViolation(0o100604, "darwin")).not.toBeNull();
+    expect(auditFileModeViolation(0o100660, "linux")).not.toBeNull();
+    expect(auditFileModeViolation(0o100666, "win32")).toBeNull();
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "refuses to append to an existing world-readable audit file",
+    async () => {
+      const dir = await makeTempDir();
+      const path = join(dir, "audit.jsonl");
+      await writeFile(path, "", { encoding: "utf8", mode: 0o600 });
+      await chmod(path, 0o644);
+      await expect(
+        AuditWriter.open({ path, key: KEY, sqlText: "full", checkpointEvery: 100 }),
+      ).rejects.toBeInstanceOf(AuditIoError);
+    },
+  );
 });

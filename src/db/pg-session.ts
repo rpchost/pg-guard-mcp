@@ -102,7 +102,13 @@ export class PgSession implements DbSession {
   }
 
   destroy(): void {
-    if (this.connected) this.client.connection.stream.destroy();
+    // Also destroy the socket while a connect is still in progress: the deadline timer
+    // must cancel a hanging TCP or TLS handshake, not only a running query.
+    try {
+      this.client.connection.stream.destroy();
+    } catch {
+      // Destroying an already closed socket must not throw from a timer callback.
+    }
   }
 }
 

@@ -1,4 +1,4 @@
-import type { CompiledPolicy } from "../policy/index.js";
+import { quoteIdentifier, type CompiledPolicy } from "../policy/index.js";
 import { mapDatabaseError, safeFailure } from "./errors.js";
 import { PgSessionFactory } from "./pg-session.js";
 import type {
@@ -32,6 +32,11 @@ class ByteLimitError extends Error {
 
 function failure(code: QueryExecutionFailure["code"]): QueryExecutionFailure {
   return safeFailure(code);
+}
+
+/** Fixed search path from the compiled policy: pg_catalog first, the default schema, then pg_temp. */
+function fixedSearchPath(policy: CompiledPolicy): string {
+  return policy.policy.searchPath.map(quoteIdentifier).join(", ");
 }
 
 /**
@@ -85,16 +90,7 @@ export async function executeQuery(
   });
 
   try {
-    await session.connect();
-    session.onBytesReceived((totalBytes) => {
-      bytesReceived = totalBytes;
-      if (state.stopCode === undefined && totalBytes > limits.maxBytes + BYTE_OVERHEAD) {
-        state.stopCode = "RESULT_TOO_LARGE";
-        session.destroy();
-        stop.reject?.(new ByteLimitError());
-      }
-    });
-
+    // Connect inside the raced function, so the Node deadline also bounds a hanging connect.
     const fetch = async (): Promise<{
       rows: readonly (readonly (string | null)[])[];
       columns: readonly string[];
@@ -104,7 +100,19 @@ export async function executeQuery(
         readonly columnId: number;
       }[];
     }> => {
+      await session.connect();
+      session.onBytesReceived((totalBytes) => {
+        bytesReceived = totalBytes;
+        if (state.stopCode === undefined && totalBytes > limits.maxBytes + BYTE_OVERHEAD) {
+          state.stopCode = "RESULT_TOO_LARGE";
+          session.destroy();
+          stop.reject?.(new ByteLimitError());
+        }
+      });
       await session.execute("BEGIN READ ONLY");
+      // The validator resolves unqualified names as pg_catalog first, then the default schema.
+      // Pin the same order here; do not depend on the role's search_path setting.
+      await session.execute(`SET LOCAL search_path = ${fixedSearchPath(policy)}`);
       await session.execute(`SET LOCAL statement_timeout = ${String(limits.statementTimeoutMs)}`);
       await session.execute(`SET LOCAL lock_timeout = ${String(limits.statementTimeoutMs)}`);
       await session.execute(

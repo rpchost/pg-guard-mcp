@@ -737,7 +737,9 @@ class Validator {
       }
       if (wrapped?.type === "ColumnRef") {
         const single = this.singleColumnName(wrapped.payload);
-        if (single !== undefined && outputNames.has(single)) {
+        // PostgreSQL gives an input column priority over an output alias in GROUP BY.
+        // Only treat the name as an output alias when no visible input column has that name.
+        if (single !== undefined && outputNames.has(single) && !this.hasInputColumn(single)) {
           if (outputNames.get(single) === true) {
             reject("MASKED_COLUMN_MISUSE", "masked columns cannot be used in GROUP BY");
           }
@@ -846,6 +848,16 @@ class Validator {
     if (output?.masked === true) {
       reject("MASKED_COLUMN_MISUSE", "masked columns cannot be used by position");
     }
+  }
+
+  /** True when a bare name matches a column of any relation in scope (PostgreSQL resolves input columns first in GROUP BY). */
+  private hasInputColumn(name: string): boolean {
+    for (const frame of this.frames) {
+      for (const binding of frame.aliases.values()) {
+        if (binding.columns.has(name)) return true;
+      }
+    }
+    return false;
   }
 
   private singleColumnName(payload: JsonObject): string | undefined {

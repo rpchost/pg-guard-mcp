@@ -27,6 +27,11 @@ export class PgMetadataClient implements MetadataClient {
 
   constructor(settings: DbConnectionSettings, password: string | undefined) {
     this.client = new Client(buildMetadataClientConfig(settings, password));
+    // A lost connection emits `error` on the client. Without a listener that becomes an
+    // uncaught exception; the pending query promise already reports the failure instead.
+    this.client.on("error", () => {
+      // Handled through the rejected query promise. Do not throw from an event handler.
+    });
   }
 
   async connect(): Promise<void> {

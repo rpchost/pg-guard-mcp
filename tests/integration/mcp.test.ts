@@ -210,6 +210,13 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
         arguments: { sql: "SELECT id FROM customers", extra: true },
       });
       expect(badInput.isError).toBe(true);
+
+      // PostgreSQL resolves GROUP BY email to the masked input column, not the output alias.
+      const groupAlias = await connection.client.callTool({
+        name: "query",
+        arguments: { sql: "SELECT id AS email FROM customers GROUP BY email" },
+      });
+      expect(structured(groupAlias)).toMatchObject({ error: { code: "MASKED_COLUMN_MISUSE" } });
     } finally {
       await connection.close();
     }
@@ -223,6 +230,7 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
       "COLUMN_DENIED",
       "NOT_SELECT",
       "INVALID_INPUT",
+      "MASKED_COLUMN_MISUSE",
     ]);
     // The refused statements did not change the data.
     const rows = await adminRows(container, "SELECT count(*)::int AS n FROM public.customers");

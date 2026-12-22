@@ -782,3 +782,78 @@ passed (ids are only checked with a snapshot); `partial` reveals the kept charac
 - `pnpm format:check`: pass.
 - `pnpm test:integration`: pass (4 files, 38 tests).
 - Not checked: the new CI job (needs a push); coverage numbers and mutation are not re-run here.
+
+## 2026-12-22 - M7 security review of the sensitive modules
+
+Checklist and per-module results: `docs/security-review-checklist.md`. Scope: validator, masking,
+sanitize, audit, loader, config, policy, db, pipeline, mcp (about 6,500 lines of `src/`). Attack
+cases were written first for the validator finding.
+
+### Findings fixed
+
+1. **Validator: GROUP BY output alias hid a masked or denied input column.**
+   `visitGroupClause` treated a bare name as an output alias whenever it matched an output name.
+   PostgreSQL gives an input column priority over an output alias in GROUP BY. So
+   `SELECT id AS email FROM customers GROUP BY email` passed validation and grouped by the masked
+   `email` column (equality and counts leak). `SELECT id AS ssn FROM customers GROUP BY ssn` hid the
+   denied column the same way. Fix: a new `hasInputColumn` check; a name counts as an output alias
+   only when no visible input column has that name, otherwise it goes through `visitExpr`.
+   Tests: 3 reject cases and 1 allowed case in `tests/attacks/07-masking.yaml` (the 3 reject cases
+   failed before the fix), plus a case in `tests/integration/mcp.test.ts` on PostgreSQL 18.
+2. **Executor: the query session did not pin `search_path`.**
+   The validator resolves unqualified names as `pg_catalog` first, then the default schema, but the
+   session ran with the role `search_path`. With `ALTER ROLE ... SET search_path = public, pg_catalog`
+   and a `public.lower(text)` function, an allowlisted call `lower('X')` called the public function.
+   Fix: `SET LOCAL search_path = "pg_catalog", "<default>", "pg_temp"` after `BEGIN READ ONLY`,
+   built from `policy.policy.searchPath` with quoted identifiers.
+   Tests: `tests/unit/db/executor.test.ts` (fixed and custom search path) and
+   `tests/integration/hardening.test.ts` on PostgreSQL 18 (shows `'shadowed'` without the pin and
+   `'x'` with the executor).
+3. **Executor and `PgSession`: a hanging connect was not bounded by the Node deadline.**
+   `session.connect()` ran before the `Promise.race`, so the deadline only covered the query. Also
+   `PgSession.destroy()` did nothing while not connected, so a deadline could not cancel a connect
+   and the socket stayed open. Fix: connect moved inside the raced function; `destroy()` destroys
+   the stream in every state. Tests: `tests/unit/db/executor.test.ts` (hanging connect fake) and
+   `tests/unit/db/pg-session.test.ts` (real silent TCP server: outcome `QUERY_TIMEOUT`, server socket
+   closes; no PostgreSQL needed).
+4. **Loader: check/read race on config and secret files.**
+   Both loaders used `stat` and then read by path again; a swap in between changed what was read
+   after the mode and size checks. Fix: open one handle, `handle.stat()` (fstat) for the file type,
+   mode and size, read from the same handle, and re-check the bytes read. Error codes and messages
+   are unchanged.
+5. **Audit file: existing file permissions were not checked.**
+   New files are created as 0600, but an existing world-readable file exposes SQL text. Fix:
+   `FileAuditSink.open` checks the mode on the open handle (POSIX): no group/world write bits and
+   no world read bits (`chmod 600` or `640`), otherwise `AuditIoError` and startup refuses.
+   Test: `tests/unit/audit/writer.test.ts` (pure mode rule on all platforms; POSIX refusal test
+   skipped on Windows).
+6. **Audit file: a short write was counted as an appended record.**
+   `FileAuditSink.append` ignored `bytesWritten`. Fix: write the rest until all bytes are written
+   and throw `AuditIoError` on a zero-byte write or error. No direct test (a short regular-file
+   write is hard to force); the loop is exercised by every audit test.
+7. **Metadata client: no `error` listener.**
+   A socket error on the idle startup connection became an uncaught exception. Fix: attach an
+   `error` listener, as `PgSession` does.
+
+### Not changed (checked, no finding)
+
+Validator default-deny walk, masked-column rules other than F1, identifier and function allowlists,
+complexity limits; masking origin check, strategies and sanitizer; audit canonical JSON, HMAC chain,
+verify and checkpoints; strict config schema, reserved names, frozen compiled policy, generated
+grants quoting; executor extended protocol, raw text rows, byte counter, row cap and safe error
+mapping; startup self-checks; pipeline fail-closed order and tool schemas. Limits that stay
+documented: no fsync per record; `sqlText: "full"` can hold literals; `describe_table` uses the
+startup metadata snapshot; POSIX mode checks are skipped on Windows; `server.server.use` is
+experimental in SDK 2.6.0.
+
+### Checks run
+
+- `pnpm check`: pass (27 test files, 510 passed, 3 skipped; boundaries 67 modules).
+- `pnpm format:check`: pass.
+- `pnpm test:coverage`: pass; 95.2% statements, 93.85% branches, 92.08% functions, 95.68% lines
+  (`db` 90.76, `audit` 92.24, `loader` 91.8, `mcp` 80.35, `pipeline` 97.61 statements).
+- `pnpm test:integration`: pass (5 files, 40 tests; new `tests/integration/hardening.test.ts` on
+  PostgreSQL 18).
+- Not run: mutation (about 25 minutes; M7 item), nightly fuzz, load smoke test, parser/server
+  differential (M7 items). Not checked on Linux here: the three POSIX-only tests skip on Windows
+  (two loader mode tests and the new audit file mode test) and run in CI after the next push.
