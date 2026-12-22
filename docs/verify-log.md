@@ -703,3 +703,12 @@ passed (ids are only checked with a snapshot); `partial` reveals the kept charac
 - No pino logger; no `src/logging/`.
 - `list_tables`, `describe_table` and the metadata snapshot are per process; one audit chain per
   process (single-process assumption).
+
+### Fix after the first CI run (2026-12-22)
+
+- `start.test.ts` "reports an audit writer failure with a safe message" used a folder as the
+  audit path. On Linux that fails at `open` ("cannot open the audit log for append"); on Windows
+  it failed later at the read step ("cannot read the audit log file"). The test now puts the audit
+  path under a regular file, so the folder creation fails with the same message on every platform.
+- The fix was checked on Windows only (`pnpm check`: 494 passed, 2 skipped). The CI run on Linux
+  after the push is the check for the other platform.

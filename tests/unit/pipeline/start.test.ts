@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -187,13 +187,17 @@ describe("startRuntime", () => {
 
   it("reports an audit writer failure with a safe message", async () => {
     const dir = await makeTempDir();
+    // The parent of the audit file is a regular file, so creating the log folder fails
+    // with the same error on every platform (a folder path behaves differently per OS).
+    const blocker = join(dir, "blocker");
+    await writeFile(blocker, "not a folder", "utf8");
     const { config, connection } = await setup((raw) => {
-      raw.audit = { path: dir, keyEnv: "PG_GUARD_AUDIT_KEY" };
+      raw.audit = { path: join(blocker, "audit.jsonl"), keyEnv: "PG_GUARD_AUDIT_KEY" };
     });
     const started = await startRuntime(config, {}, { metadata: connection });
     expect(started.ok).toBe(false);
     if (started.ok) throw new Error("expected a refusal");
-    expect(started.error).toBe("startup failed: cannot read the audit log file");
+    expect(started.error).toBe("startup failed: cannot open the audit log for append");
   });
 
   it("warns for insecure TLS and for an unkeyed audit chain", async () => {
