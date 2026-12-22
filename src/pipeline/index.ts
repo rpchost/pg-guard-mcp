@@ -7,6 +7,7 @@ export {
   type ColumnMetadata,
   type ColumnMetadataMap,
 } from "./catalog.js";
+export { runDescribeTable, runListTables, type MetadataDeps } from "./metadata.js";
 export { frameQueryResult, runQuery, type QueryDeps, type QueryInput } from "./query.js";
 export { Semaphore, type Release } from "./semaphore.js";
 export {
@@ -20,6 +21,9 @@ export {
 } from "./start.js";
 export {
   AUDIT_UNAVAILABLE_CODE,
+  AUDIT_UNAVAILABLE_MESSAGE,
+  byteLength,
+  INVALID_INPUT_CODE,
   isToolError,
   SERVER_BUSY_CODE,
   toolError,

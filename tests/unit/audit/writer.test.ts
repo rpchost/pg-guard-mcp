@@ -115,6 +115,40 @@ describe("audit writer", () => {
     expect(summarizeAudit(result.records).byReasonCode).toEqual({ STAR_NOT_ALLOWED: 1 });
   });
 
+  it("writes metadata request records without SQL fields", async () => {
+    const sink = new MemorySink();
+    const writer = await openTestWriter({ sink, key: KEY, instanceId: "inst-1" });
+    const handle = await writer.start({ traceId: "trace-1", tool: "list_tables" });
+    await writer.complete(handle, { bytes: 42, durationMs: 3 });
+    await writer.reject({
+      traceId: "trace-2",
+      tool: "describe_table",
+      reasonCode: "TABLE_NOT_ALLOWED",
+    });
+
+    const result = verifyAudit(sink.lines.join(""), { key: KEY });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.records.map((record) => record.phase)).toEqual([
+      "started",
+      "completed",
+      "rejected",
+    ]);
+    expect(result.records[0]).toMatchObject({ tool: "list_tables", decision: "allow" });
+    expect(result.records[0]?.sqlText).toBeUndefined();
+    expect(result.records[0]?.sqlSha256).toBeUndefined();
+    expect(result.records[0]?.sqlLength).toBeUndefined();
+    expect(result.records[1]).toMatchObject({ bytes: 42, durationMs: 3 });
+    expect(result.records[1]?.rowCount).toBeUndefined();
+    expect(result.records[1]?.truncated).toBeUndefined();
+    expect(result.records[2]).toMatchObject({
+      tool: "describe_table",
+      decision: "reject",
+      reasonCode: "TABLE_NOT_ALLOWED",
+    });
+    expect(result.records[2]?.sqlSha256).toBeUndefined();
+  });
+
   it("writes an error record for a failed execution", async () => {
     const sink = new MemorySink();
     const writer = await openTestWriter({ sink, key: KEY });

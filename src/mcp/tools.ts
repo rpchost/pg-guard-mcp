@@ -1,13 +1,16 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import {
-  describeTable,
-  isToolError,
-  listTables,
+  AUDIT_UNAVAILABLE_CODE,
+  AUDIT_UNAVAILABLE_MESSAGE,
+  INVALID_INPUT_CODE,
+  runDescribeTable,
+  runListTables,
   runQuery,
   toolError,
   type DescribeTableResult,
   type ListTablesResult,
+  type MetadataDeps,
   type QueryResult,
 } from "../pipeline/index.js";
 import type { ServerDeps } from "./types.js";
@@ -124,6 +127,46 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
     maxRows: z.number().int().min(1).max(maxRows).optional(),
   });
 
+  const metadataDeps: MetadataDeps = {
+    policy: deps.policy,
+    columns: deps.columns,
+    audit: deps.audit,
+    newTraceId: deps.newTraceId,
+  };
+
+  type ToolName = (typeof TOOL_NAMES)[number];
+  const toolNameSet: ReadonlySet<string> = new Set(TOOL_NAMES);
+  const isToolName = (value: string): value is ToolName => toolNameSet.has(value);
+  const inputSchemas: Record<ToolName, z.ZodType> = {
+    list_tables: listTablesInput,
+    describe_table: describeTableInput,
+    query: queryInput,
+  };
+
+  // The SDK validates the input schema before the tool handler runs, so a schema
+  // rejection never reaches the handler. This middleware sees every `tools/call`
+  // first: arguments that fail the same schema get one `rejected` audit record
+  // (`INVALID_INPUT`), then the SDK returns its usual input error. Valid calls go
+  // straight to the handler, which writes its own audit records.
+  server.server.use("tools/call", async (request, ctx, next) => {
+    const params = request.params as { name?: unknown; arguments?: unknown } | undefined;
+    const name = params?.name;
+    if (typeof name !== "string" || !isToolName(name)) return next(request, ctx);
+    if (inputSchemas[name].safeParse(params?.arguments ?? {}).success) {
+      return next(request, ctx);
+    }
+    try {
+      await deps.audit.reject({
+        traceId: deps.newTraceId(),
+        tool: name,
+        reasonCode: INVALID_INPUT_CODE,
+      });
+    } catch {
+      return toolResult(toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE));
+    }
+    return next(request, ctx);
+  });
+
   server.registerTool(
     "list_tables",
     {
@@ -133,9 +176,9 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
       outputSchema: listTablesOutput,
       annotations: { ...READ_ONLY_ANNOTATIONS },
     },
-    ({ schema }) => {
+    async ({ schema }) => {
       try {
-        return toolResult(listTables(deps.policy, schema));
+        return toolResult(await runListTables(schema, metadataDeps));
       } catch {
         return internalError();
       }
@@ -151,9 +194,9 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
       outputSchema: describeTableOutput,
       annotations: { ...READ_ONLY_ANNOTATIONS },
     },
-    ({ schema, table }) => {
+    async ({ schema, table }) => {
       try {
-        return toolResult(describeTable(deps.policy, deps.columns, schema, table));
+        return toolResult(await runDescribeTable(schema, table, metadataDeps));
       } catch {
         return internalError();
       }
@@ -176,7 +219,6 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
           input.maxRows === undefined ? { sql } : { sql, maxRows: input.maxRows },
           deps,
         );
-        if (isToolError(result)) return toolResult(result);
         return toolResult(result);
       } catch {
         return internalError();

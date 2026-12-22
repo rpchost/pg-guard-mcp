@@ -26,7 +26,7 @@ export interface AuditRecord {
   readonly tool?: string;
   /** Full SQL text when `audit.sqlText` is `full`. Never present in `hash-only` mode. */
   readonly sqlText?: string;
-  /** SHA-256 of the raw SQL text; always present on request records. */
+  /** SHA-256 of the raw SQL text; always present on `query` request records. */
   readonly sqlSha256?: string;
   /** Length of the raw SQL text in UTF-16 units. */
   readonly sqlLength?: number;

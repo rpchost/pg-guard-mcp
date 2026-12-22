@@ -4,7 +4,14 @@ import { prepareResult, type CatalogOriginLookup, type MaskedResult } from "../m
 import type { CompiledPolicy } from "../policy/index.js";
 import { validateSql } from "../sql/validator/index.js";
 import type { Semaphore } from "./semaphore.js";
-import { toolError, UNTRUSTED_NOTICE, type QueryResult, type QuerySuccess } from "./types.js";
+import {
+  AUDIT_UNAVAILABLE_MESSAGE,
+  byteLength,
+  toolError,
+  UNTRUSTED_NOTICE,
+  type QueryResult,
+  type QuerySuccess,
+} from "./types.js";
 
 export interface QueryDeps {
   readonly policy: CompiledPolicy;
@@ -20,12 +27,7 @@ export interface QueryInput {
   readonly maxRows?: number;
 }
 
-const AUDIT_MESSAGE = "the audit log is not available, so the request was refused";
 const MISMATCH_MESSAGE = "the result was dropped because it does not match the policy";
-
-function byteLength(text: string): number {
-  return Buffer.byteLength(text, "utf8");
-}
 
 /**
  * Frame a masked result as the tool output (source plan L3).
@@ -81,7 +83,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         reasonCode: validation.code,
       });
     } catch {
-      return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+      return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
     return toolError(validation.code, validation.message);
   }
@@ -98,7 +100,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         reasonCode: "SERVER_BUSY",
       });
     } catch {
-      return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+      return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
     return toolError("SERVER_BUSY", "too many requests are running; try again");
   }
@@ -114,7 +116,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         referencedRelations: validation.referencedRelations,
       });
     } catch {
-      return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+      return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
 
     let outcome: QueryExecutionOutcome;
@@ -128,7 +130,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
       try {
         await deps.audit.fail(handle, outcome.code);
       } catch {
-        return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+        return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
       }
       return toolError(outcome.code, outcome.message);
     }
@@ -138,7 +140,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
       try {
         await deps.audit.fail(handle, "INTERNAL_POLICY_MISMATCH");
       } catch {
-        return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+        return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
       }
       return toolError("INTERNAL_POLICY_MISMATCH", MISMATCH_MESSAGE);
     }
@@ -153,7 +155,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         durationMs: framed.durationMs,
       });
     } catch {
-      return toolError("AUDIT_UNAVAILABLE", AUDIT_MESSAGE);
+      return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
     return framed;
   } finally {

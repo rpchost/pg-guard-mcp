@@ -143,6 +143,19 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
     } finally {
       await connection.close();
     }
+
+    const text = await readFile(auditPath, "utf8");
+    const verified = verifyAudit(text, { key: AUDIT_KEY });
+    expect(verified.ok).toBe(true);
+    if (!verified.ok) return;
+    expect(verified.records.map((record) => record.phase)).toEqual([
+      "started",
+      "completed",
+      "started",
+      "completed",
+    ]);
+    expect(verified.records[0]).toMatchObject({ tool: "list_tables" });
+    expect(verified.records[2]).toMatchObject({ tool: "describe_table" });
   });
 
   it("masks an allowed query and audits started plus completed records", async () => {
@@ -168,8 +181,12 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
     const verified = verifyAudit(text, { key: AUDIT_KEY });
     expect(verified.ok).toBe(true);
     if (!verified.ok) return;
-    expect(verified.records.map((record) => record.phase)).toEqual(["started", "completed"]);
-    expect(verified.records[1]).toMatchObject({ rowCount: 2, truncated: false });
+    // Records 1 to 4 belong to the metadata test before this one.
+    expect(verified.records.map((record) => record.phase).slice(4)).toEqual([
+      "started",
+      "completed",
+    ]);
+    expect(verified.records[5]).toMatchObject({ rowCount: 2, truncated: false });
   });
 
   it("refuses an attack through the MCP interface and records the reason code", async () => {
@@ -186,6 +203,13 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
         arguments: { sql: "DROP TABLE customers" },
       });
       expect(structured(drop)).toMatchObject({ error: { code: "NOT_SELECT" } });
+
+      // Rejected by the SDK input schema before the handler: still audited.
+      const badInput = await connection.client.callTool({
+        name: "query",
+        arguments: { sql: "SELECT id FROM customers", extra: true },
+      });
+      expect(badInput.isError).toBe(true);
     } finally {
       await connection.close();
     }
@@ -195,7 +219,11 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
     expect(verified.ok).toBe(true);
     if (!verified.ok) return;
     const rejected = verified.records.filter((record) => record.phase === "rejected");
-    expect(rejected.map((record) => record.reasonCode)).toEqual(["COLUMN_DENIED", "NOT_SELECT"]);
+    expect(rejected.map((record) => record.reasonCode)).toEqual([
+      "COLUMN_DENIED",
+      "NOT_SELECT",
+      "INVALID_INPUT",
+    ]);
     // The refused statements did not change the data.
     const rows = await adminRows(container, "SELECT count(*)::int AS n FROM public.customers");
     expect(rows[0]?.n).toBe(5);

@@ -712,3 +712,73 @@ passed (ids are only checked with a snapshot); `partial` reveals the kept charac
   path under a regular file, so the folder creation fails with the same message on every platform.
 - The fix was checked on Windows only (`pnpm check`: 494 passed, 2 skipped). The CI run on Linux
   after the push is the check for the other platform.
+
+## 2026-12-22 - M6 audit gaps closed, CI integration job
+
+### CI: integration tests on PostgreSQL 16, 17 and 18
+
+- New `integration` job in `.github/workflows/ci.yml` (ubuntu-latest, Node 24). Steps: install with
+  the frozen lockfile, `pnpm build`, `pnpm test:integration`.
+- Docker is preinstalled on `ubuntu-latest`. The integration tests use Testcontainers and start
+  `postgres:16-alpine`, `postgres:17-alpine` and `postgres:18-alpine` containers themselves, so one
+  job covers all three majors. The build step is needed by the stdio test (it spawns `dist/index.js`).
+- Not yet run on GitHub: the first CI run for this job is after the next push.
+
+### Audit gap 1: `list_tables` and `describe_table` calls
+
+- New `src/pipeline/metadata.ts`:
+  - `runListTables`: writes `started` then `completed` (`bytes`, `durationMs`). A list can be empty,
+    so it has no refusal path.
+  - `runDescribeTable`: a refusal writes one `rejected` record with the safe reason code
+    (`SCHEMA_NOT_ALLOWED`, `TABLE_NOT_ALLOWED` or `METADATA_UNAVAILABLE`). An allowed table writes
+    `started` then `completed` (`bytes`, `durationMs`).
+  - Both fail closed: if the audit record cannot be written, the result is dropped and the tool
+    returns `AUDIT_UNAVAILABLE` with no data.
+- These calls run no SQL, so their records carry no `sqlText`, `sqlSha256` or `sqlLength` fields.
+- `src/audit/writer.ts`: `sql` is now optional on request records, and the outcome fields are
+  optional (`bytes` and `durationMs` only for metadata calls).
+
+### Audit gap 2: requests the SDK input schema rejects
+
+- The SDK validates `inputSchema` inside its `tools/call` handler, before the tool handler runs.
+  A schema rejection never reaches the handler, so the handler cannot audit it.
+- Fix: a `tools/call` middleware on the low-level server in `src/mcp/tools.ts`
+  (`server.server.use("tools/call", ...)`), the seam the SDK documents for wrapping a spec method.
+  For a call to one of the three tools, the middleware parses the arguments with the same Zod
+  schema as the tool:
+  - Parse fails: write one `rejected` audit record (`decision: "reject"`, `reasonCode:
+    "INVALID_INPUT"`, `tool`, `traceId`, **no SQL fields**), then call `next` so the SDK returns its
+    usual `isError: true` text result. The rejected argument text is not copied to the log.
+  - Parse succeeds: call `next`; the handler writes its own audit records as before.
+  - If the rejection record cannot be written: return `AUDIT_UNAVAILABLE` instead of the SDK error.
+- The middleware runs in both protocol eras (2025 `initialize` and 2026-07-28); a legacy-era test
+  checks the `INVALID_INPUT` record.
+- `INVALID_INPUT` is added to the safe error code list and to the audit summary reason codes.
+
+### Choices and limits
+
+- The middleware pre-parses with the same Zod schema, so each valid call is parsed twice (once by
+  the middleware, once by the SDK). This keeps the SDK's own `isError` reply unchanged.
+- `server.server.use` is marked experimental in SDK 2.6.0. If a later SDK version changes it, the
+  middleware and its tests must be updated.
+- A call to an unknown tool name is answered by the SDK with a JSON-RPC error and is not audited:
+  it is not a call to one of our three tools.
+- `completed` records carry no `tool` field (same as `query`); they link to the request by `traceId`.
+- `describe_table` refusals are recorded as `rejected`, including `METADATA_UNAVAILABLE` (which is a
+  server-side gap, not a policy refusal). It still uses `decision: "reject"`.
+
+### Tests and checks
+
+- New `tests/unit/pipeline/metadata.test.ts` (6 tests): metadata audit records, refusal records and
+  all three fail-closed paths.
+- `tests/unit/audit/writer.test.ts`: 1 new test (13 total) for records without SQL fields.
+- `tests/mcp/server.test.ts`: the bad-input test now expects 5 `INVALID_INPUT` records across the
+  three tools; the list/describe test checks the 7 audit records; 1 new test for metadata audit
+  failure; the legacy test checks an `INVALID_INPUT` record through the 2025 era.
+- `tests/integration/mcp.test.ts`: checks the metadata audit records and the `INVALID_INPUT`
+  record on PostgreSQL 18. `tests/integration/stdio.test.ts` needs no change (`tools/list` is not a
+  tool call).
+- `pnpm check`: pass (26 test files, 502 passed, 2 skipped; boundaries 67 modules).
+- `pnpm format:check`: pass.
+- `pnpm test:integration`: pass (4 files, 38 tests).
+- Not checked: the new CI job (needs a push); coverage numbers and mutation are not re-run here.

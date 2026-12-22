@@ -25,7 +25,8 @@ export class AuditIntegrityError extends Error {
 export interface AuditRequest {
   readonly traceId: string;
   readonly tool: string;
-  readonly sql: string;
+  /** Raw SQL text. Present on `query` requests only, so metadata tool calls carry no SQL fields. */
+  readonly sql?: string;
   readonly sqlFingerprint?: string;
   readonly referencedRelations?: readonly string[];
 }
@@ -35,10 +36,10 @@ export interface AuditRejection extends AuditRequest {
 }
 
 export interface AuditOutcome {
-  readonly rowCount: number;
-  readonly truncated: boolean;
-  readonly bytes: number;
-  readonly durationMs: number;
+  readonly rowCount?: number;
+  readonly truncated?: boolean;
+  readonly bytes?: number;
+  readonly durationMs?: number;
 }
 
 export interface AuditHandle {
@@ -167,7 +168,7 @@ export class AuditWriter {
         decision: "allow",
         traceId: request.traceId,
         tool: request.tool,
-        ...this.sqlFields(request.sql),
+        ...(request.sql !== undefined ? this.sqlFields(request.sql) : {}),
       };
       this.addOptional(fields, request);
       await this.writeRecord(fields);
@@ -181,15 +182,16 @@ export class AuditWriter {
   async complete(handle: AuditHandle, outcome: AuditOutcome): Promise<void> {
     return this.enqueue(async () => {
       this.takeOpenTrace(handle);
-      await this.writeRecord({
+      const fields: Record<string, JsonValue> = {
         phase: "completed",
         decision: "allow",
         traceId: handle.traceId,
-        rowCount: outcome.rowCount,
-        truncated: outcome.truncated,
-        bytes: outcome.bytes,
-        durationMs: outcome.durationMs,
-      });
+      };
+      if (outcome.rowCount !== undefined) fields.rowCount = outcome.rowCount;
+      if (outcome.truncated !== undefined) fields.truncated = outcome.truncated;
+      if (outcome.bytes !== undefined) fields.bytes = outcome.bytes;
+      if (outcome.durationMs !== undefined) fields.durationMs = outcome.durationMs;
+      await this.writeRecord(fields);
       await this.maybeCheckpoint();
     });
   }
@@ -217,7 +219,7 @@ export class AuditWriter {
         traceId: request.traceId,
         tool: request.tool,
         reasonCode: request.reasonCode,
-        ...this.sqlFields(request.sql),
+        ...(request.sql !== undefined ? this.sqlFields(request.sql) : {}),
       };
       this.addOptional(fields, request);
       await this.writeRecord(fields);

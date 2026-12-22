@@ -114,6 +114,24 @@ describe("MCP server (in-process client)", () => {
         ["1", "***@example.com"],
         ["2", "***@example.com"],
       ]);
+      const bad = await connection.client.callTool({
+        name: "query",
+        arguments: { sql: VALID_SQL, extra: true },
+      });
+      expect(bad.isError).toBe(true);
+
+      const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
+      expect(verified.ok).toBe(true);
+      if (!verified.ok) return;
+      expect(verified.records.map((record) => record.phase)).toEqual([
+        "started",
+        "completed",
+        "rejected",
+      ]);
+      expect(verified.records[2]).toMatchObject({
+        tool: "query",
+        reasonCode: "INVALID_INPUT",
+      });
     } finally {
       await connection.close();
     }
@@ -238,7 +256,7 @@ describe("MCP server (in-process client)", () => {
     }
   });
 
-  it("rejects bad tool input before the handler and does not audit it", async () => {
+  it("rejects bad tool input before the handler and audits INVALID_INPUT", async () => {
     const fixture = await createMcpFixture({ outcomes: validOutcomes() });
     const connection = await connect(fixture, "modern");
     try {
@@ -254,14 +272,52 @@ describe("MCP server (in-process client)", () => {
       });
       expect(tooMany.isError).toBe(true);
 
+      const longSql = "x".repeat(fixture.policy.limits.maxQueryChars + 1);
       const tooLong = await connection.client.callTool({
         name: "query",
-        arguments: { sql: "x".repeat(fixture.policy.limits.maxQueryChars + 1) },
+        arguments: { sql: longSql },
       });
       expect(tooLong.isError).toBe(true);
 
+      const missingTable = await connection.client.callTool({
+        name: "describe_table",
+        arguments: { schema: "public" },
+      });
+      expect(missingTable.isError).toBe(true);
+
+      const badName = await connection.client.callTool({
+        name: "list_tables",
+        arguments: { schema: "not an identifier" },
+      });
+      expect(badName.isError).toBe(true);
+
       expect(fixture.executed).toEqual([]);
-      expect(fixture.sink.lines).toEqual([]);
+      // The rejected argument text is not copied into the audit log.
+      expect(fixture.sink.lines.join("")).not.toContain("xxxxx");
+      const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
+      expect(verified.ok).toBe(true);
+      if (!verified.ok) return;
+      expect(verified.records.map((record) => record.phase)).toEqual([
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected",
+        "rejected",
+      ]);
+      expect(verified.records.map((record) => record.tool)).toEqual([
+        "query",
+        "query",
+        "query",
+        "describe_table",
+        "list_tables",
+      ]);
+      for (const record of verified.records) {
+        expect(record.decision).toBe("reject");
+        expect(record.reasonCode).toBe("INVALID_INPUT");
+        expect(record.sqlText).toBeUndefined();
+        expect(record.sqlSha256).toBeUndefined();
+        expect(record.sqlLength).toBeUndefined();
+      }
     } finally {
       await connection.close();
     }
@@ -314,9 +370,92 @@ describe("MCP server (in-process client)", () => {
         arguments: { schema: "public", table: "secrets" },
       });
       expect(structured(denied)).toMatchObject({ error: { code: "TABLE_NOT_ALLOWED" } });
+
+      const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
+      expect(verified.ok).toBe(true);
+      if (!verified.ok) return;
+      expect(verified.records.map((record) => record.phase)).toEqual([
+        "started",
+        "completed",
+        "started",
+        "completed",
+        "started",
+        "completed",
+        "rejected",
+      ]);
+      // The tool name is on the started and rejected records; completed records link by traceId.
+      expect(
+        verified.records.flatMap((record) =>
+          record.tool === undefined ? [] : [`${record.tool}:${record.phase}`],
+        ),
+      ).toEqual([
+        "list_tables:started",
+        "list_tables:started",
+        "describe_table:started",
+        "describe_table:rejected",
+      ]);
+      expect(verified.records[6]).toMatchObject({
+        decision: "reject",
+        reasonCode: "TABLE_NOT_ALLOWED",
+      });
+      expect(verified.records[0]?.sqlSha256).toBeUndefined();
+      expect(verified.records[4]?.sqlSha256).toBeUndefined();
+      expect(verified.records[5]?.bytes).toBeGreaterThan(0);
+      expect(typeof verified.records[5]?.durationMs).toBe("number");
+      // The completed record holds the byte size of the describe_table result text.
+      expect(verified.records[5]?.bytes).toBe(
+        Buffer.byteLength(JSON.stringify(structured(described)), "utf8"),
+      );
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("refuses a metadata call when its audit record cannot be written", async () => {
+    const fixture = await createMcpFixture();
+    fixture.sink.failNext = true;
+    const connection = await connect(fixture, "modern");
+    try {
+      const list = await connection.client.callTool({ name: "list_tables", arguments: {} });
+      expect(structured(list)).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
+      expect("tables" in structured(list)).toBe(false);
       expect(fixture.sink.lines).toEqual([]);
     } finally {
       await connection.close();
+    }
+
+    const second = await createMcpFixture();
+    const original = second.sink.append.bind(second.sink);
+    let appends = 0;
+    second.sink.append = (line: string) => {
+      appends += 1;
+      if (appends === 2) return Promise.reject(new Error("disk full"));
+      return original(line);
+    };
+    const other = await connect(second, "modern");
+    try {
+      const described = await other.client.callTool({
+        name: "describe_table",
+        arguments: { schema: "public", table: "customers" },
+      });
+      expect(structured(described)).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
+      expect("columns" in structured(described)).toBe(false);
+      expect(JSON.stringify(described)).not.toContain("disk full");
+    } finally {
+      await other.close();
+    }
+
+    const third = await createMcpFixture();
+    third.sink.failNext = true;
+    const thirdConnection = await connect(third, "modern");
+    try {
+      const denied = await thirdConnection.client.callTool({
+        name: "describe_table",
+        arguments: { schema: "public", table: "secrets" },
+      });
+      expect(structured(denied)).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
+    } finally {
+      await thirdConnection.close();
     }
   });
 
