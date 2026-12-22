@@ -32,7 +32,7 @@ export function generateGrantsSql(policy: CompiledPolicy): string {
     "-- Generated from the compiled policy. Review before you run it. Do not edit by hand.",
   );
   lines.push(
-    "-- This script does NOT set a password. Use passwordEnv, passwordFile, PGPASSFILE or a client certificate.",
+    "-- This script does NOT set a password. Use database.passwordEnv, database.passwordFile or the PGPASSWORD environment variable.",
   );
   lines.push("--");
   lines.push("-- Notes:");

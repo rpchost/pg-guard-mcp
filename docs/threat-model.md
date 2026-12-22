@@ -1,6 +1,8 @@
 # Threat Model - pg-guard-mcp
 
-Status: first version (M0). This expands section 2 of [source-plan.md](source-plan.md).
+Status: v0.1.0 (first version in M0, updated for M8). This expands section 2 of
+[source-plan.md](source-plan.md). The controls are described in
+[security-design.md](security-design.md).
 
 ## 1. Purpose and scope
 

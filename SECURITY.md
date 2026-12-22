@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-| Version | Supported                      |
-| ------- | ------------------------------ |
-| 0.1.x   | Yes (after v0.1.0 is released) |
+| Version | Supported |
+| ------- | --------- |
+| 0.1.x   | Yes       |
 
-v0.1.0 is not released yet. Security reports are welcome at any time.
+Security reports are welcome at any time.
 
 ## Reporting a vulnerability
 
@@ -39,8 +39,9 @@ vulnerable PostgreSQL server. See [docs/threat-model.md](docs/threat-model.md).
 
 ## Known limits
 
-Some limits are by design. Read "What this does not protect against" (in the README when it is
-published) and [docs/security-design.md](docs/security-design.md) before reporting.
+Some limits are by design. Read "What this does not protect against" in the
+[README](README.md#what-this-does-not-protect-against) and
+[docs/security-design.md](docs/security-design.md) before reporting.
 
 Prompt injection in the LLM cannot be stopped by this server. The server limits the blast radius,
 not the intent. A server is not a replacement for database permissions: the restricted database role

@@ -56,7 +56,7 @@ describe("validator result data", () => {
         mask: { kind: "partial", keepFirst: 0, keepLast: 0, keepDomain: true },
       },
       { name: "n", masked: false },
-      { name: "?column?", masked: false },
+      { name: "lower", masked: false },
     ]);
   });
 
@@ -283,5 +283,86 @@ describe("validator rule edge cases", () => {
       }),
     );
     expect(validateSql("SELECT id FROM customers", emptyPolicy).ok).toBe(true);
+  });
+});
+
+describe("validator output names and origins", () => {
+  it("names expressions the way PostgreSQL does", () => {
+    const result = validateSql(
+      "SELECT lower(country), abs(id), id + 1, id::text, CAST(id AS bigint), TRUE::boolean, 'x'::varchar, now()::timestamp, CURRENT_DATE, CASE WHEN id > 1 THEN country ELSE 'x' END, coalesce(country, 'x'), NULLIF(id, 1), GREATEST(id, 1), LEAST(id, 2), EXISTS (SELECT 1 FROM orders), ARRAY[1, 2], (SELECT max(id) FROM orders) FROM customers",
+      policy,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.outputColumns.map((column) => column.name)).toEqual([
+      "lower",
+      "abs",
+      "?column?",
+      "id",
+      "id",
+      "bool",
+      "varchar",
+      "now",
+      "current_date",
+      "case",
+      "coalesce",
+      "nullif",
+      "greatest",
+      "least",
+      "exists",
+      "array",
+      "max",
+    ]);
+  });
+
+  it("keeps the base origin through a derived table, a CTE and LATERAL", () => {
+    const customerId = { schema: "public", table: "customers", column: "id" };
+    const derived = validateSql(
+      "SELECT s.id FROM (SELECT id FROM customers) AS s WHERE s.id = 1",
+      policy,
+    );
+    expect(derived.ok).toBe(true);
+    if (derived.ok) {
+      expect(derived.outputColumns).toEqual([{ name: "id", masked: false, origin: customerId }]);
+    }
+
+    const renamed = validateSql("SELECT t.x FROM (SELECT id FROM customers) AS t(x)", policy);
+    expect(renamed.ok).toBe(true);
+    if (renamed.ok) {
+      expect(renamed.outputColumns).toEqual([{ name: "x", masked: false, origin: customerId }]);
+    }
+
+    const cte = validateSql("WITH c AS (SELECT id FROM customers) SELECT id FROM c", policy);
+    expect(cte.ok).toBe(true);
+    if (cte.ok) {
+      expect(cte.outputColumns).toEqual([{ name: "id", masked: false, origin: customerId }]);
+    }
+
+    const lateral = validateSql(
+      "SELECT c.id, x.total FROM customers c, LATERAL (SELECT o.total FROM orders o WHERE o.customer_id = c.id LIMIT 1) AS x",
+      policy,
+    );
+    expect(lateral.ok).toBe(true);
+    if (lateral.ok) {
+      expect(lateral.outputColumns.map((column) => column.origin)).toEqual([
+        customerId,
+        { schema: "public", table: "orders", column: "total" },
+      ]);
+    }
+  });
+
+  it("leaves the origin empty for computed, set-operation and VALUES columns", () => {
+    for (const sql of [
+      "SELECT s.n FROM (SELECT count(id) AS n FROM customers) AS s",
+      "SELECT s.id FROM (SELECT id FROM customers UNION SELECT id FROM orders) AS s",
+      "SELECT v.c FROM (VALUES (1)) AS v(c)",
+      "SELECT lower(s.country) FROM (SELECT country FROM customers) AS s",
+    ]) {
+      const result = validateSql(sql, policy);
+      expect(result.ok, sql).toBe(true);
+      if (result.ok) {
+        expect(result.outputColumns[0]?.origin, sql).toBeUndefined();
+      }
+    }
   });
 });

@@ -857,3 +857,65 @@ experimental in SDK 2.6.0.
 - Not run: mutation (about 25 minutes; M7 item), nightly fuzz, load smoke test, parser/server
   differential (M7 items). Not checked on Linux here: the three POSIX-only tests skip on Windows
   (two loader mode tests and the new audit file mode test) and run in CI after the next push.
+## 2026-12-22 - M8 demo, docs and release
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Docker Desktop (PostgreSQL 18), Git Bash.
+
+### Demo and attack replay
+
+- Commands: `docker compose -f demo/compose.yaml up -d`, `pnpm build`, `node scripts/demo.js`.
+- Result: PASS. `postgres:18-alpine` starts on port 55432 with the synthetic data from
+  `demo/init.sql`. The demo replays all 200 catalogue cases through the L1 validator:
+  153 are rejected and 47 are allowed. With the validator bypassed (direct `executeQuery` on
+  the policy), 17 of 17 L0-provable cases are stopped by layer 0. One must-pass case gets a
+  PostgreSQL data error (`INVALID_QUERY`, the `'id'::uuid` cast) and is counted as a data
+  error, not a policy failure. The demo shows masked rows and verifies the audit chain:
+  96 audit records, chain valid.
+- Difference from the source plan: the demo runs from the built `dist/` (ESM `.js` script) and
+  does not need Testcontainers or a network beyond the Docker image pull.
+
+### Validator defects found by the demo
+
+Running every must-pass case against real PostgreSQL found two defects. Both were fail-closed,
+so the query was refused, but allowed queries did not work. Both are fixed with tests.
+
+1. **Expression output names.** The validator named every expression `?column?`. PostgreSQL
+   uses `FigureColname` (the function name, the column name or the type name). An allowed
+   query such as `SELECT lower(country) FROM customers` got `INTERNAL_POLICY_MISMATCH` because
+   the origin lookup used the row name. Fix: `figureOutputName` and `figureExpressionName`
+   in `src/sql/validator/validator.ts`.
+   Test: `tests/unit/sql/validator.test.ts`, describe "validator output names and origins".
+2. **Base-column origin through derived tables.** The validator lost the base-column origin
+   when the column came through a derived table, a CTE or LATERAL, so PostgreSQL reported an
+   origin the validator had not predicted. Fix: `ColumnInfo.origin` is kept and propagated in
+   `visitCte` and `visitRangeSubselect`, and `checkColumn` uses it as a fallback.
+   Tests: the same unit block and the allowed end-to-end queries in
+   `tests/integration/mcp.test.ts`.
+
+### Generated docs
+
+- Commands: `pnpm docs:generate`, `pnpm docs:check`.
+- Result: `docs/attack-catalogue.md` lists 200 cases, `docs/function-allowlist.md` lists
+  72 names, and the README block says 200 cases, 153 rejected, 47 must-pass, 17 L0 and
+  136 L1-dependent. `docs:check` exits 0. CI runs this step after the build.
+
+### Checks run
+
+- `pnpm check`: pass (27 test files, 513 passed, 3 skipped; boundaries 67 modules; build;
+  docs check).
+- `pnpm format:check`: pass.
+- `pnpm test:integration`: pass (5 files, 41 tests; the new test has 8 allowed queries that
+  used to fail).
+- `node scripts/demo.js`: pass, as above.
+
+### Not run or not done
+
+- npm publish with provenance and the `v0.1.0` tag and GitHub release: maintainer step. The
+  workflow `.github/workflows/release.yml` is ready and waits for a `v*` tag.
+- Demo GIF, launch article, directory submissions, manual desktop MCP client test.
+- `pnpm test:coverage` and `pnpm mutation` were not re-run after the validator change. Last
+  results before it: 95.2% statements, 95.68% lines and 80.94% mutation score on
+  `validator.ts`.
+- Open M7 items: mutation gate over all validator files, nightly fuzz workflow, load smoke
+  test, parser/server differential on PostgreSQL 16 to 18, coverage gate in CI, and the V6
+  bad-certificate and wrong-hostname tests.

@@ -103,6 +103,8 @@ const ALLOWED_CTE_MATERIALIZATION = new Set([
 interface ColumnInfo {
   readonly class: "allowed" | "masked" | "denied";
   readonly mask?: MaskRule;
+  /** Base column a derived-table or CTE column comes from, kept for the L3 origin check. */
+  readonly origin?: ColumnOrigin;
 }
 
 interface Binding {
@@ -314,6 +316,11 @@ class Validator {
     if (binding.schema !== null) {
       origin = { schema: binding.schema, table: binding.table, column: columnName };
       this.referencedColumns.add(`${binding.schema}.${binding.table}.${columnName}`);
+    } else if (column.origin !== undefined) {
+      // PostgreSQL reports the base table column for a plain column carried through a
+      // derived table or CTE, so the validator predicts the same origin (L3 check).
+      origin = column.origin;
+      this.referencedColumns.add(`${origin.schema}.${origin.table}.${origin.column}`);
     }
     return {
       columnName,
@@ -649,9 +656,10 @@ class Validator {
       reject("COLUMN_DENIED", "CTE column alias count does not match the query output");
     }
     const columns = new Map<string, ColumnInfo>();
-    for (const name of names) {
+    for (const [index, name] of names.entries()) {
       if (columns.has(name)) reject("COLUMN_DENIED", "duplicate CTE column name");
-      columns.set(name, { class: "allowed" });
+      const origin = outputs[index]?.origin;
+      columns.set(name, origin === undefined ? { class: "allowed" } : { class: "allowed", origin });
     }
     frame.ctes.set(ctename, { columns });
   }
@@ -691,7 +699,7 @@ class Validator {
       } else {
         this.visitExpr(val);
         output = {
-          name: payload.name ?? "?column?",
+          name: payload.name ?? this.figureOutputName(val),
           masked: false,
           origin: undefined,
           mask: undefined,
@@ -871,6 +879,85 @@ class Validator {
     return typeof wrapped.payload.sval === "string" ? wrapped.payload.sval : undefined;
   }
 
+  /**
+   * Default output column name of an expression without an alias (PostgreSQL FigureColname).
+   * The L3 origin check compares predicted names with the result field names, so an
+   * allowed expression must get the same name the server reports.
+   */
+  private figureOutputName(node: unknown): string {
+    return this.figureExpressionName(node) ?? "?column?";
+  }
+
+  /** Name PostgreSQL derives from an expression, or undefined when it uses "?column?". */
+  private figureExpressionName(node: unknown): string | undefined {
+    const wrapped = wrapOf(node);
+    if (wrapped === undefined) return undefined;
+    const { type, payload } = wrapped;
+    switch (type) {
+      case "ColumnRef": {
+        const fields = payload.fields;
+        if (!isArray(fields) || fields.length === 0) return undefined;
+        const last = wrapOf(fields[fields.length - 1]);
+        return last?.type === "String" && typeof last.payload.sval === "string"
+          ? last.payload.sval
+          : undefined;
+      }
+      case "FuncCall": {
+        const funcname = payload.funcname;
+        if (!isArray(funcname) || funcname.length === 0) return undefined;
+        const last = wrapOf(funcname[funcname.length - 1]);
+        return last?.type === "String" && typeof last.payload.sval === "string"
+          ? last.payload.sval
+          : undefined;
+      }
+      case "TypeCast": {
+        const inner = this.figureExpressionName(payload.arg);
+        if (inner !== undefined) return inner;
+        const typeName = payload.typeName;
+        if (!isRecord(typeName) || !isArray(typeName.names) || typeName.names.length === 0) {
+          return undefined;
+        }
+        const last = wrapOf(typeName.names[typeName.names.length - 1]);
+        return last?.type === "String" && typeof last.payload.sval === "string"
+          ? last.payload.sval
+          : undefined;
+      }
+      case "CaseExpr":
+        return "case";
+      case "CoalesceExpr":
+        return "coalesce";
+      case "MinMaxExpr":
+        return payload.op === "IS_GREATEST" ? "greatest" : "least";
+      case "A_Expr":
+        return payload.kind === "AEXPR_NULLIF" ? "nullif" : undefined;
+      case "SQLValueFunction": {
+        const op = payload.op;
+        if (typeof op !== "string" || !op.startsWith("SVFOP_")) return undefined;
+        const name = op.slice("SVFOP_".length).toLowerCase();
+        return name.endsWith("_n") ? name.slice(0, -2) : name;
+      }
+      case "SubLink": {
+        const kind = payload.subLinkType;
+        if (kind === "EXISTS_SUBLINK") return "exists";
+        if (kind !== "EXPR_SUBLINK") return undefined;
+        const query = wrapOf(payload.subselect);
+        if (query?.type !== "SelectStmt") return undefined;
+        const targets = query.payload.targetList;
+        if (!isArray(targets) || targets.length !== 1) return undefined;
+        const target = wrapOf(targets[0]);
+        if (target?.type !== "ResTarget") return undefined;
+        if (typeof target.payload.name === "string") return target.payload.name;
+        return this.figureExpressionName(target.payload.val);
+      }
+      case "A_ArrayExpr":
+        return "array";
+      case "A_Indirection":
+        return this.figureExpressionName(payload.arg);
+      default:
+        return undefined;
+    }
+  }
+
   // ---------- FROM ----------
 
   private visitFromItem(item: unknown, frame: Frame): Binding[] {
@@ -1046,9 +1133,10 @@ class Validator {
       reject("COLUMN_DENIED", "alias column count does not match the subquery output");
     }
     const columns = new Map<string, ColumnInfo>();
-    for (const name of names) {
+    for (const [index, name] of names.entries()) {
       if (columns.has(name)) reject("COLUMN_DENIED", "duplicate column name in a derived table");
-      columns.set(name, { class: "allowed" });
+      const origin = outputs[index]?.origin;
+      columns.set(name, origin === undefined ? { class: "allowed" } : { class: "allowed", origin });
     }
     const binding = this.addBinding(frame, {
       alias: alias.aliasname,

@@ -42,6 +42,8 @@ jobs:
         run: pnpm boundaries
       - name: Build
         run: pnpm build
+      - name: Generated docs are up to date
+        run: pnpm docs:check
 
   integration:
     name: Integration (PostgreSQL 16, 17 and 18)

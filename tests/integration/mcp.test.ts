@@ -259,4 +259,56 @@ describe("MCP server end to end on real PostgreSQL 18", () => {
     expect(started.ok).toBe(false);
     expect(started.report).toContain("startup self-checks: refused");
   });
+
+  it("runs allowed expression, derived-table and CTE queries without a policy mismatch", async () => {
+    const connection = await connectModern();
+    const queries: { sql: string; columns: string[] }[] = [
+      {
+        sql: "SELECT lower(country), length(country), concat(country, 'x') FROM customers ORDER BY id",
+        columns: ["lower", "length", "concat"],
+      },
+      {
+        sql: "SELECT abs(id), id + 1, id % 2 FROM customers ORDER BY id LIMIT 1",
+        columns: ["abs", "?column?", "?column?"],
+      },
+      {
+        sql: "SELECT CASE WHEN id > 1 THEN country ELSE 'x' END, coalesce(country, 'x'), NULLIF(id, 1), GREATEST(id, 1), LEAST(id, 2) FROM customers ORDER BY id LIMIT 1",
+        columns: ["case", "coalesce", "nullif", "greatest", "least"],
+      },
+      {
+        sql: "SELECT id::text, CAST(id AS bigint), CURRENT_DATE FROM customers ORDER BY customers.id LIMIT 1",
+        columns: ["id", "id", "current_date"],
+      },
+      {
+        sql: "SELECT s.id FROM (SELECT id FROM customers) AS s WHERE s.id = 1",
+        columns: ["id"],
+      },
+      {
+        sql: "WITH c AS (SELECT id FROM customers) SELECT id FROM c ORDER BY id LIMIT 2",
+        columns: ["id"],
+      },
+      {
+        sql: "SELECT count(id) FILTER (WHERE country = 'x'), string_agg(country, ',' ORDER BY country) FROM customers",
+        columns: ["count", "string_agg"],
+      },
+      {
+        sql: "SELECT c.id, x.total FROM customers c, LATERAL (SELECT o.total FROM orders o WHERE o.customer_id = c.id LIMIT 1) AS x ORDER BY c.id",
+        columns: ["id", "total"],
+      },
+    ];
+    try {
+      for (const item of queries) {
+        const result = await connection.client.callTool({
+          name: "query",
+          arguments: { sql: item.sql },
+        });
+        const body = structured(result);
+        expect(body.error, `${item.sql}: ${JSON.stringify(body)}`).toBeUndefined();
+        expect(body.columns, item.sql).toEqual(item.columns);
+        expect(body.rowCount, item.sql).toBeGreaterThan(0);
+      }
+    } finally {
+      await connection.close();
+    }
+  });
 });

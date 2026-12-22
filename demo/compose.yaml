@@ -1,0 +1,21 @@
+# Synthetic demo database for `pnpm demo`. No real data.
+# Start and stop it through `pnpm demo`; to run it yourself:
+#   docker compose -f demo/compose.yaml up -d --wait
+# The init script runs only when the container is created (no named volume is used),
+# so every `up` starts from the same clean sample data.
+services:
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo-admin-password
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d shop"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

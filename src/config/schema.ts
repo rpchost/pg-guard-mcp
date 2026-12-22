@@ -19,9 +19,15 @@ export const SYSTEM_COLUMNS: ReadonlySet<string> = new Set([
   "tableoid",
 ]);
 
-const FORBIDDEN_FUNCTION_PREFIXES = ["pg_", "lo_", "dblink", "txid_", "xpath"];
+export const FORBIDDEN_FUNCTION_PREFIXES: readonly string[] = Object.freeze([
+  "pg_",
+  "lo_",
+  "dblink",
+  "txid_",
+  "xpath",
+]);
 
-const FORBIDDEN_FUNCTION_NAMES = new Set([
+export const FORBIDDEN_FUNCTION_NAMES: ReadonlySet<string> = new Set([
   "set_config",
   "current_setting",
   "nextval",

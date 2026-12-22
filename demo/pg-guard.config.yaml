@@ -1,0 +1,49 @@
+# Demo config for `pnpm demo`. Do not use this config for a real database:
+# it uses plain TCP (ssl: insecure) and the audit chain is only keyed for the demo.
+version: 1
+database:
+  host: 127.0.0.1
+  port: 55432
+  database: shop
+  user: mcp_reader
+  passwordEnv: PG_GUARD_PASSWORD
+  ssl: insecure
+policy:
+  defaultSchema: public
+  schemas:
+    public:
+      tables:
+        customers:
+          description: Synthetic customer accounts
+          columns:
+            id: { class: allowed }
+            country: { class: allowed }
+            created_at: { class: allowed }
+            email: { class: masked, mask: partial, keepDomain: true }
+            ssn: { class: denied }
+            meta: { class: allowed }
+        orders:
+          columns:
+            id: { class: allowed }
+            customer_id: { class: allowed }
+            total: { class: allowed }
+        products:
+          columns:
+            id: { class: allowed }
+            name: { class: allowed }
+            price: { class: allowed }
+        line_items:
+          columns:
+            id: { class: allowed }
+            order_id: { class: allowed }
+            quantity: { class: allowed }
+    sales:
+      tables:
+        regions:
+          columns:
+            id: { class: allowed }
+            code: { class: allowed }
+  extraAllowedFunctions: []
+audit:
+  path: ./demo/.demo/audit.jsonl
+  keyEnv: PG_GUARD_AUDIT_KEY
