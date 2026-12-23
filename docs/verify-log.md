@@ -318,12 +318,20 @@ V5 - byte counter:
 - Bug found and fixed: `pg` emits `error` on the client when the socket is destroyed. Without a listener
   this was an uncaught exception. `PgSession` attaches a listener; the query promise still reports the failure.
 
-V6 - TLS (partial):
+V6 - TLS (done):
 
 - `ssl: verify-full` against the plain container is refused; `ssl: insecure` connects and runs the query.
   TLS is not silently skipped or downgraded.
-- Not done: bad certificate and wrong hostname. The test server has no trusted certificate, and the
-  v0.1 config has no CA option to trust a test certificate.
+- `tests/integration/tls.test.ts` puts a PostgreSQL-aware TLS proxy in front of the container. The proxy
+  presents a certificate from `tests/integration/fixtures/tls/` (regenerate with `scripts/gen-test-certs.sh`).
+  Three cases, all on PG 18:
+  1. A self-signed certificate that no trusted CA signed is refused (the TLS handshake fails).
+  2. A certificate signed by the test CA but for `wrong.example` is refused on the host name.
+  3. A certificate signed by the test CA with `127.0.0.1` in its SAN is accepted and the query runs.
+- The test CA is trusted through `tls.setDefaultCACertificates`, which is the same default store
+  `rejectUnauthorized: true` uses when no `ca` is set. The config still has no CA option.
+- `executeQuery` returns a safe failure (`INTERNAL`) in both refused cases; no certificate text reaches
+  the caller.
 
 V7 - transaction_timeout:
 
@@ -1018,3 +1026,32 @@ collector did not run during the test run, so the local run passed.
 - `pnpm lint`, `pnpm format:check`: pass.
 - Not re-run: `pnpm mutation` (28 minutes). The change is in `src/audit/`, which is not in the
   mutation set.
+## 2026-12-22 - V6 TLS tests: bad certificate and wrong host name
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 18.
+
+### What was added
+
+- `tests/integration/tls.test.ts`: three cases on PG 18, all green.
+- `tests/integration/fixtures/tls/`: `ca.pem`, `server.pem`/`server.key`, `wrong-host.pem`/`wrong-host.key`,
+  `self-signed.pem`/`self-signed.key`. All valid for 100 years from 2026-12-22.
+- `scripts/gen-test-certs.sh`: regenerates the fixtures with OpenSSL. The CA private key is removed after
+  use and is not kept in the repository.
+- `PLAN.md` section 13 item 15 records the change.
+
+### How the proxy works
+
+PostgreSQL negotiates TLS itself: the client sends an 8-byte SSLRequest, the server replies with one byte 'S',
+then both sides upgrade to TLS. A plain `tls.createServer` proxy therefore fails with "wrong version number"
+because it sees the SSLRequest bytes. The proxy in the test reads the SSLRequest, replies 'S', upgrades the
+socket with `tls.TLSSocket`, and only then bridges the decrypted stream to PostgreSQL.
+
+The test CA is added with `tls.setDefaultCACertificates`, which is the same default store
+`rejectUnauthorized: true` uses when no `ca` is set. The config schema still has no CA option, so this does
+not change the product.
+
+### Checks run
+
+- `pnpm typecheck`: pass.
+- `pnpm exec vitest run --config vitest.integration.config.ts tests/integration/tls.test.ts`: pass, 3 tests.
+- Not re-run: the full integration suite and `pnpm check` (the change is test-only and does not touch src).

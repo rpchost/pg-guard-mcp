@@ -291,6 +291,7 @@ See [threat-model.md](threat-model.md) for the full table. In short:
 - No per-query memory cap in PostgreSQL; work_mem and temp_file_limit are role settings.
 - One audit chain per process; no shared state across processes.
 - The MCP `tools/call` middleware seam is experimental in SDK 2.6.0.
-- Not done yet in the plan: V6 bad-certificate and wrong-hostname tests with a test CA, load
-  smoke test, parser/server differential on PostgreSQL 16 to 18 (see `PLAN.md`). The coverage gate
-  in CI, the mutation gate on all validator files and the nightly fuzz workflow are in place.
+- Not done yet in the plan: load smoke test, parser/server differential on PostgreSQL 16 to 18
+  (see `PLAN.md`). V6 bad-certificate and wrong-hostname tests are done in
+  `tests/integration/tls.test.ts`. The coverage gate in CI, the mutation gate on all validator files
+  and the nightly fuzz workflow are in place.
