@@ -27,6 +27,10 @@ templates and the release workflow. While building the demo two validator defect
 fixed (see section 13 item 11). Structured pino logging is done in `src/logging/` (2026-12-24; see
 section 13 item 17). Still open: npm publish with provenance and the `v0.1.0` release tag/GitHub
 release (a maintainer step), the manual desktop MCP client test, the demo GIF, the launch article and directory submissions. Supply-chain gates were added to CI on 2026-12-25 (see section 9). Dependabot opened its first pull requests on 2026-12-25: typescript-eslint 8.77.0 and globals 17.15.1 passed CI; TypeScript 7.1.2 failed lint because typescript-eslint 8.x does not support TypeScript 7, so Dependabot now ignores TypeScript major updates (section 13 item 21). `CHANGELOG.md` is dated 2026-12-25 and the release workflow was reviewed before the tag (item 22 lists the release blockers).
+Dependabot PR #1 (typescript-eslint 8.77.0) and PR #3 (globals 17.15.1) are merged on
+2026-12-25. Local `main` is at commit `9a3c124` and shows no difference from `origin/main`.
+All 6 checks pass on that commit: Checks (Node 24), Checks (Node 26), Integration (PostgreSQL 16,
+17 and 18), Secret scan (gitleaks), Supply chain (audit and licenses) and CodeQL (section 13 item 24).
 
 ---
 
@@ -299,6 +303,9 @@ CodeQL (`.github/workflows/codeql.yml`), a gitleaks secret scan (`.gitleaks.toml
 `scripts/check-licenses.js`) and all Actions are pinned to commit SHAs. The release workflow runs the
 audit and license check before publish. Confirmed on GitHub on 2026-12-25 (push to `main` and
 Dependabot pull requests): CI, CodeQL, the gitleaks secret scan and the supply-chain job pass.
+On `main` at `9a3c124` (2026-12-25, after Dependabot PR #1 and PR #3 were merged) all 6 checks pass:
+Checks (Node 24), Checks (Node 26), Integration (PostgreSQL 16, 17 and 18), Secret scan (gitleaks),
+Supply chain (audit and licenses) and CodeQL.
 Dependabot ignores TypeScript major updates because typescript-eslint 8.x does not support
 TypeScript 7 (peer range `>=4.8.4 <6.1.0`).
 After release:
@@ -486,7 +493,8 @@ lower(country) FROM customers` failed with `INTERNAL_POLICY_MISMATCH`; (b) the v
     `typescript-eslint@8.77.0` declares the peer range `typescript >=4.8.4 <6.1.0`. The TypeScript 7
     bump must wait until typescript-eslint supports it. `.github/dependabot.yml` now ignores
     TypeScript major updates; PR #2 should be closed. Integration, supply-chain and gitleaks jobs
-    passed on that PR.
+    passed on that PR. On 2026-12-25 PR #1 and PR #3 were merged into `main`; no pull request is
+    open now.
 22. On 2026-12-25 `.github/workflows/release.yml` was reviewed before the `v0.1.0` tag. Changes:
     the workflow checks that the tag commit is on `main` (checkout uses `fetch-depth: 0`), the job
     has `timeout-minutes: 20`, and the publish comment now says that the first publish needs
@@ -495,9 +503,9 @@ lower(country) FROM customers` failed with `INTERNAL_POLICY_MISMATCH`; (b) the v
     Release blockers left: manual desktop MCP client test; npm account 2FA; set the `NPM_TOKEN`
     secret for the first publish; configure trusted publishing and remove the token after the first
     publish; GitHub branch protection, tag ruleset and signed tags; manual `pnpm mutation` run
-    (last score 80.62%); commit and push the dated changelog and workflow change; close PR #2 and
-    decide on PR #1 and #3; then create the signed `v0.1.0` tag and GitHub release on a green
-    `main`. `pg-guard-mcp` is not on npm yet (`npm view pg-guard-mcp` returns 404), so the name
+    (last score 80.23%, item 23); commit and push the dated changelog and workflow change (done,
+    `9a3c124`); PR #1 and PR #3 (merged) and PR #2 (closed); then create the signed `v0.1.0` tag
+    and GitHub release on a green `main`. `pg-guard-mcp` is not on npm yet (`npm view pg-guard-mcp` returns 404), so the name
     is free but not reserved.
 23. On 2026-12-25 the pre-release `pnpm mutation` run passed (exit 0): score **80.23%** (covered
     81.10%) against the 80% break. Counts: 2446 killed, 9 timed out, 572 survived, 33 no coverage,
@@ -507,3 +515,11 @@ lower(country) FROM customers` failed with `INTERNAL_POLICY_MISMATCH`; (b) the v
     while `allowlists.ts`, `fingerprint.ts` and `errors.ts` went down. The margin to the break is
     small (7 detected mutants). No code or test changed in this step. This closes the manual
     mutation blocker from item 22. See `docs/verify-log.md`.
+24. On 2026-12-25 Dependabot PR #1 (typescript-eslint 8.77.0) and PR #3 (globals 17.15.1) were
+    merged into `main`. The merges are commits `c50525a` (PR #3) and `9a3c124` (PR #1). Local
+    `main` is at `9a3c124` and equals `origin/main`; the tree is clean and no pull request is open.
+    All 6 checks pass on `9a3c124`: Checks (Node 24), Checks (Node 26), Integration (PostgreSQL 16,
+    17 and 18), Secret scan (gitleaks), Supply chain (audit and licenses) and CodeQL. This closes
+    the "decide on PR #1 and #3" blocker in item 22. The release blockers that remain are the
+    manual desktop MCP client test, npm 2FA and `NPM_TOKEN`, GitHub branch protection, tag ruleset
+    and signed tags, then the signed `v0.1.0` tag and GitHub release. See `docs/verify-log.md`.

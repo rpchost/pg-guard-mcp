@@ -1431,3 +1431,34 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
 - Checks run: `pnpm mutation` only. `pnpm check` was not re-run because no source or test file
   changed.
 - Release blocker "manual `pnpm mutation` run before release" is now done.
+
+## 2026-12-25 - Dependabot pull requests merged and checks on `main`
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
+
+### Merged pull requests
+
+- PR #1 (typescript-eslint 8.76.0 to 8.77.0) was merged as commit `9a3c124`.
+- PR #3 (globals 17.15.0 to 17.15.1) was merged as commit `c50525a`.
+- PR #2 (typescript 5.9.3 to 7.1.2) was closed earlier: typescript-eslint 8.x does not support
+  TypeScript 7.
+- Source: GitHub check-runs and pull-request endpoints for `rpchost/pg-guard-mcp`, read on
+  2026-12-25. `git status` on `main` is clean and local `main` equals `origin/main` at `9a3c124`.
+  The open pull-request list is empty.
+
+### Checks on `main` at `9a3c124`
+
+All 6 checks report success:
+
+- Checks (Node 24)
+- Checks (Node 26)
+- Integration (PostgreSQL 16, 17 and 18)
+- Secret scan (gitleaks)
+- Supply chain (audit and licenses)
+- CodeQL
+
+### Files changed in this step
+
+- `PLAN.md`: header status, section 9 gate note, section 13 items 21 and 22 and the new item 24.
+- `docs/verify-log.md`: this entry.
+- Checks run: `pnpm format:check`, `pnpm docs:check`.
