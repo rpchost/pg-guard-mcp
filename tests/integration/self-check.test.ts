@@ -1,15 +1,23 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { StartedPostgreSqlContainer } from "@testcontainers/postgresql";
 import type { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { configSchema } from "../../src/config/index.js";
 import {
   PgMetadataClient,
   runStartupSelfChecks,
   type SelfCheckReport,
 } from "../../src/db/index.js";
+import { startRuntime } from "../../src/pipeline/index.js";
 import { generateGrantsSql, type CompiledPolicy } from "../../src/policy/index.js";
+import { validatorConfigObject } from "../support/validator-fixtures.js";
 import {
+  DB_NAME,
   FIXTURE_SCHEMA,
+  PG_MAJORS,
   READER_PASSWORD,
   READER_ROLE,
   adminRows,
@@ -17,6 +25,7 @@ import {
   adminSql,
   startPostgres,
   withClient,
+  type PgMajor,
 } from "./support/database.js";
 import { integrationPolicy } from "./support/policies.js";
 
@@ -25,22 +34,8 @@ const VIEW_TABLES = {
   v_safe: { columns: { id: { class: "allowed" }, total: { class: "allowed" } } },
 };
 
-let container: StartedPostgreSqlContainer;
-let policy: CompiledPolicy;
-let readerConnection: CompiledPolicy["database"];
-
 function failedIds(report: SelfCheckReport): string[] {
   return report.results.filter((result) => result.status === "fail").map((result) => result.id);
-}
-
-async function runChecks(): Promise<SelfCheckReport> {
-  const client = new PgMetadataClient(readerConnection, READER_PASSWORD);
-  await client.connect();
-  try {
-    return await runStartupSelfChecks(client, policy);
-  } finally {
-    await client.close();
-  }
 }
 
 async function errorCode(client: Client, sql: string): Promise<string | undefined> {
@@ -52,9 +47,22 @@ async function errorCode(client: Client, sql: string): Promise<string | undefine
   }
 }
 
-describe("startup self-checks on real PostgreSQL 18", () => {
+describe.each(PG_MAJORS)("startup self-checks on real PostgreSQL %i", (major: PgMajor) => {
+  let container: StartedPostgreSqlContainer;
+  let policy: CompiledPolicy;
+
+  async function runChecks(): Promise<SelfCheckReport> {
+    const client = new PgMetadataClient(policy.database, READER_PASSWORD);
+    await client.connect();
+    try {
+      return await runStartupSelfChecks(client, policy);
+    } finally {
+      await client.close();
+    }
+  }
+
   beforeAll(async () => {
-    container = await startPostgres(18);
+    container = await startPostgres(major);
     await adminSql(container, FIXTURE_SCHEMA);
     await adminSql(
       container,
@@ -70,7 +78,6 @@ describe("startup self-checks on real PostgreSQL 18", () => {
     };
     await adminSql(container, generateGrantsSql(policy));
     await adminSql(container, `ALTER ROLE ${READER_ROLE} PASSWORD '${READER_PASSWORD}'`);
-    readerConnection = policy.database;
   });
 
   afterAll(async () => {
@@ -95,6 +102,39 @@ describe("startup self-checks on real PostgreSQL 18", () => {
     expect(byId.get("functions.allowlist")).toBe("pass");
     // The local container has no TLS, so the policy uses insecure and the check warns.
     expect(byId.get("connection.tls")).toBe("warn");
+    expect(report.results.find((result) => result.id === "server.version")?.message).toBe(
+      `server major ${String(major)} is supported`,
+    );
+  });
+
+  it("passes through startRuntime with a supported server version", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pg-guard-self-check-"));
+    try {
+      const raw = validatorConfigObject(VIEW_TABLES);
+      raw.database = {
+        host: policy.database.host,
+        port: policy.database.port,
+        database: DB_NAME,
+        user: READER_ROLE,
+        ssl: "insecure",
+      };
+      raw.audit = { path: join(dir, "audit.jsonl"), keyEnv: "PG_GUARD_AUDIT_KEY" };
+      const parsed = configSchema.safeParse(raw);
+      if (!parsed.success) throw new Error("integration config is invalid");
+      const started = await startRuntime(parsed.data, {
+        password: READER_PASSWORD,
+        auditKey: "self-check-audit-key",
+      });
+      if (!started.ok) throw new Error(`startup refused: ${started.error}\n${started.report}`);
+      try {
+        expect(started.report).toContain("startup self-checks: passed");
+        expect(started.report).toContain(`server major ${String(major)} is supported`);
+      } finally {
+        await started.runtime.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("warns about the view owner only for the view without security_invoker", async () => {
@@ -139,7 +179,7 @@ describe("startup self-checks on real PostgreSQL 18", () => {
     const checksumSql =
       "SELECT count(*)::int AS n, coalesce(sum(id), 0)::int AS s FROM public.customers";
     const before = await adminRows(container, checksumSql);
-    const connection = { ...readerConnection, user: READER_ROLE };
+    const connection = { ...policy.database, user: READER_ROLE };
 
     await withClient(connection, READER_PASSWORD, async (client) => {
       const allowed = await client.query("SELECT email FROM public.customers ORDER BY id");

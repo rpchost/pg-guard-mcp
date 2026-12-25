@@ -16,6 +16,7 @@ import {
   type MetadataClient,
   type QueryExecutionOutcome,
 } from "../db/index.js";
+import { createNoopLogger, type Logger } from "../logging/index.js";
 import type { CatalogOriginLookup } from "../masking/index.js";
 import { compilePolicy, type CompiledPolicy } from "../policy/index.js";
 import { loadColumnMetadata, type ColumnMetadataMap } from "./catalog.js";
@@ -38,6 +39,7 @@ export interface Runtime {
   readonly columns: ColumnMetadataMap;
   readonly slots: Semaphore;
   readonly execute: (sql: string, policy: CompiledPolicy) => Promise<QueryExecutionOutcome>;
+  readonly logger: Logger;
   readonly newTraceId: () => string;
   readonly close: () => Promise<void>;
 }
@@ -51,6 +53,7 @@ export interface StartupDeps {
   /** Test seam: a fake metadata connection instead of a real PostgreSQL one. */
   readonly metadata?: MetadataConnection;
   readonly execute?: Runtime["execute"];
+  readonly logger?: Logger;
   readonly newTraceId?: () => string;
 }
 
@@ -168,6 +171,7 @@ export async function startRuntime(
       columns,
       slots: new Semaphore(policy.limits.maxConcurrent),
       execute,
+      logger: deps.logger ?? createNoopLogger(),
       newTraceId: deps.newTraceId ?? randomUUID,
       close: async () => {
         await audit.close();

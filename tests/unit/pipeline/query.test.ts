@@ -83,6 +83,30 @@ describe("runQuery pipeline", () => {
     });
   });
 
+  it("logs a refusal with reason code and time, without SQL text or data", async () => {
+    const fixture = await createMcpFixture({ outcomes: outcomes() });
+    const result = await runQuery(
+      { sql: "SELECT ssn FROM customers WHERE ssn = 'secret-value'" },
+      fixture.deps,
+    );
+    expect(result).toMatchObject({ error: { code: "COLUMN_DENIED" } });
+
+    const records = fixture.logs.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      service: "pg-guard-mcp",
+      level: 40,
+      time: "2023-11-14T22:13:20.000Z",
+      msg: "request rejected",
+      tool: "query",
+      reasonCode: "COLUMN_DENIED",
+    });
+    const raw = fixture.logs.lines.join("");
+    expect(raw).not.toContain("SELECT");
+    expect(raw).not.toContain("secret-value");
+    expect(raw).not.toContain("alice");
+  });
+
   it("refuses the query when the started record cannot be written", async () => {
     const fixture = await createMcpFixture({ outcomes: outcomes() });
     fixture.sink.failNext = true;
@@ -91,6 +115,11 @@ describe("runQuery pipeline", () => {
     expect(result).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
     expect(fixture.executed).toEqual([]);
     expect(fixture.sink.lines).toEqual([]);
+    expect(fixture.logs.records()[0]).toMatchObject({
+      level: 50,
+      tool: "query",
+      reasonCode: "AUDIT_UNAVAILABLE",
+    });
   });
 
   it("drops the result when the terminal record cannot be written", async () => {
@@ -127,6 +156,13 @@ describe("runQuery pipeline", () => {
     const result = await runQuery({ sql: VALID_SQL }, fixture.deps);
     expect(result).toMatchObject({ error: { code: "INTERNAL_POLICY_MISMATCH" } });
     expect(JSON.stringify(result)).not.toContain("alice");
+    expect(fixture.logs.records()[0]).toMatchObject({
+      level: 50,
+      msg: "result dropped: policy mismatch",
+      tool: "query",
+      reasonCode: "INTERNAL_POLICY_MISMATCH",
+    });
+    expect(fixture.logs.lines.join("")).not.toContain("alice");
 
     const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
     expect(verified.ok).toBe(true);
@@ -158,6 +194,8 @@ describe("runQuery pipeline", () => {
     const result = await runQuery({ sql: VALID_SQL }, throwing);
     expect(result).toMatchObject({ error: { code: "INTERNAL" } });
     expect(JSON.stringify(result)).not.toContain("secret");
+    expect(fixture.logs.records()[0]).toMatchObject({ reasonCode: "INTERNAL", tool: "query" });
+    expect(fixture.logs.lines.join("")).not.toContain("socket exploded");
     const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
     expect(verified.ok).toBe(true);
     if (verified.ok) {
@@ -201,6 +239,12 @@ describe("runQuery pipeline", () => {
     fixture.sink.failNext = true;
     const result = await runQuery({ sql: "SELECT * FROM customers" }, fixture.deps);
     expect(result).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
+    expect(fixture.logs.records()[0]).toMatchObject({
+      level: 50,
+      tool: "query",
+      reasonCode: "AUDIT_UNAVAILABLE",
+    });
+    expect(fixture.logs.lines.join("")).not.toContain("SELECT");
   });
 });
 

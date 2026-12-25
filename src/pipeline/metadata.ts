@@ -1,4 +1,5 @@
 import type { AuditHandle, AuditWriter } from "../audit/index.js";
+import type { Logger } from "../logging/index.js";
 import type { CompiledPolicy } from "../policy/index.js";
 import { describeTable, listTables, type ColumnMetadataMap } from "./catalog.js";
 import {
@@ -16,6 +17,7 @@ export interface MetadataDeps {
   readonly policy: CompiledPolicy;
   readonly columns: ColumnMetadataMap;
   readonly audit: AuditWriter;
+  readonly logger: Logger;
   readonly newTraceId: () => string;
   /** Clock seam for tests. Default: Date.now. */
   readonly now?: () => number;
@@ -23,6 +25,10 @@ export interface MetadataDeps {
 
 function clockOf(deps: MetadataDeps): number {
   return (deps.now ?? Date.now)();
+}
+
+function logAuditFailure(logger: Logger, traceId: string, tool: string): void {
+  logger.error("audit write failed", { traceId, tool, reasonCode: AUDIT_UNAVAILABLE_CODE });
 }
 
 /**
@@ -39,6 +45,7 @@ export async function runListTables(
   try {
     handle = await deps.audit.start({ traceId, tool: "list_tables" });
   } catch {
+    logAuditFailure(deps.logger, traceId, "list_tables");
     return toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE);
   }
   const startedAt = clockOf(deps);
@@ -47,6 +54,7 @@ export async function runListTables(
   try {
     await deps.audit.complete(handle, { bytes, durationMs: clockOf(deps) - startedAt });
   } catch {
+    logAuditFailure(deps.logger, traceId, "list_tables");
     return toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE);
   }
   return result;
@@ -73,14 +81,21 @@ export async function runDescribeTable(
         reasonCode: result.error.code,
       });
     } catch {
+      logAuditFailure(deps.logger, traceId, "describe_table");
       return toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE);
     }
+    deps.logger.warn("request rejected", {
+      traceId,
+      tool: "describe_table",
+      reasonCode: result.error.code,
+    });
     return result;
   }
   let handle: AuditHandle;
   try {
     handle = await deps.audit.start({ traceId, tool: "describe_table" });
   } catch {
+    logAuditFailure(deps.logger, traceId, "describe_table");
     return toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE);
   }
   const startedAt = clockOf(deps);
@@ -88,6 +103,7 @@ export async function runDescribeTable(
   try {
     await deps.audit.complete(handle, { bytes, durationMs: clockOf(deps) - startedAt });
   } catch {
+    logAuditFailure(deps.logger, traceId, "describe_table");
     return toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE);
   }
   return result;

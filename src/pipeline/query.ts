@@ -1,5 +1,6 @@
 import type { AuditHandle, AuditWriter } from "../audit/index.js";
 import { safeFailure, type QueryExecutionOutcome } from "../db/index.js";
+import type { Logger } from "../logging/index.js";
 import { prepareResult, type CatalogOriginLookup, type MaskedResult } from "../masking/index.js";
 import type { CompiledPolicy } from "../policy/index.js";
 import { validateSql } from "../sql/validator/index.js";
@@ -19,6 +20,7 @@ export interface QueryDeps {
   readonly lookup: CatalogOriginLookup;
   readonly slots: Semaphore;
   readonly execute: (sql: string, policy: CompiledPolicy) => Promise<QueryExecutionOutcome>;
+  readonly logger: Logger;
   readonly newTraceId: () => string;
 }
 
@@ -28,6 +30,22 @@ export interface QueryInput {
 }
 
 const MISMATCH_MESSAGE = "the result was dropped because it does not match the policy";
+
+function rejectFields(
+  traceId: string,
+  reasonCode: string,
+): { traceId: string; tool: "query"; reasonCode: string } {
+  return { traceId, tool: "query", reasonCode };
+}
+
+/** Every rejection gets a reason code and (from pino) a time. Never SQL or result data. */
+function logReject(logger: Logger, traceId: string, reasonCode: string): void {
+  logger.warn("request rejected", rejectFields(traceId, reasonCode));
+}
+
+function logAuditFailure(logger: Logger, traceId: string): void {
+  logger.error("audit write failed", rejectFields(traceId, "AUDIT_UNAVAILABLE"));
+}
 
 /**
  * Frame a masked result as the tool output (source plan L3).
@@ -83,8 +101,10 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         reasonCode: validation.code,
       });
     } catch {
+      logAuditFailure(deps.logger, traceId);
       return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
+    logReject(deps.logger, traceId, validation.code);
     return toolError(validation.code, validation.message);
   }
 
@@ -100,8 +120,10 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         reasonCode: "SERVER_BUSY",
       });
     } catch {
+      logAuditFailure(deps.logger, traceId);
       return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
+    logReject(deps.logger, traceId, "SERVER_BUSY");
     return toolError("SERVER_BUSY", "too many requests are running; try again");
   }
 
@@ -116,6 +138,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         referencedRelations: validation.referencedRelations,
       });
     } catch {
+      logAuditFailure(deps.logger, traceId);
       return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
 
@@ -130,8 +153,10 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
       try {
         await deps.audit.fail(handle, outcome.code);
       } catch {
+        logAuditFailure(deps.logger, traceId);
         return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
       }
+      logReject(deps.logger, traceId, outcome.code);
       return toolError(outcome.code, outcome.message);
     }
 
@@ -140,8 +165,13 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
       try {
         await deps.audit.fail(handle, "INTERNAL_POLICY_MISMATCH");
       } catch {
+        logAuditFailure(deps.logger, traceId);
         return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
       }
+      deps.logger.error(
+        "result dropped: policy mismatch",
+        rejectFields(traceId, "INTERNAL_POLICY_MISMATCH"),
+      );
       return toolError("INTERNAL_POLICY_MISMATCH", MISMATCH_MESSAGE);
     }
 
@@ -155,6 +185,7 @@ export async function runQuery(input: QueryInput, deps: QueryDeps): Promise<Quer
         durationMs: framed.durationMs,
       });
     } catch {
+      logAuditFailure(deps.logger, traceId);
       return toolError("AUDIT_UNAVAILABLE", AUDIT_UNAVAILABLE_MESSAGE);
     }
     return framed;

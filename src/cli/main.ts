@@ -1,6 +1,7 @@
 import type { Config } from "../config/index.js";
 import { formatAuditSummary, readAuditFile, summarizeAudit, verifyAudit } from "../audit/index.js";
 import { ConfigLoadError, loadAuditKey, loadConfig, loadSecrets } from "../loader/index.js";
+import { createLogger } from "../logging/index.js";
 import { serveOnStdio } from "../mcp/index.js";
 import { startRuntime } from "../pipeline/index.js";
 import { compilePolicy, generateGrantsSql, type CompiledPolicy } from "../policy/index.js";
@@ -152,16 +153,31 @@ async function runStart(
     ...(context.env !== undefined ? { env: context.env } : {}),
     ...(context.platform !== undefined ? { platform: context.platform } : {}),
   });
-  const started = await startRuntime(loaded.config, secrets);
-  if (started.report.length > 0) writers.err(`${started.report}\n`);
+  // Server logs are pino JSON lines on stderr; stdout stays protocol-only.
+  const logger =
+    context.stderr === undefined
+      ? createLogger()
+      : createLogger({
+          stream: {
+            write: (text) => {
+              writers.err(text);
+            },
+          },
+        });
+  const started = await startRuntime(loaded.config, secrets, { logger });
+  if (started.report.length > 0) logger.info(started.report.trimEnd());
   for (const warning of started.warnings) {
-    writers.err(`Warning: ${warning}\n`);
+    logger.warn(warning);
   }
   if (!started.ok) {
-    writers.err(`${PROGRAM_NAME}: ${started.error}\n`);
+    logger.error(started.error);
     return 1;
   }
-  const handle = serveOnStdio(started.runtime, { onError: writers.err });
+  const handle = serveOnStdio(started.runtime, {
+    onError: (text) => {
+      logger.error(text.trimEnd());
+    },
+  });
   const shutdown = (): void => {
     void handle.close().finally(() => {
       void started.runtime.close();
@@ -169,7 +185,7 @@ async function runStart(
   };
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
-  writers.err(`${PROGRAM_NAME}: MCP server is listening on stdio\n`);
+  logger.info("MCP server is listening on stdio");
   return 0;
 }
 

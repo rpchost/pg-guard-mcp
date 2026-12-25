@@ -1,9 +1,11 @@
 import type { AuditWriter } from "../../src/audit/index.js";
 import type { QueryExecutionOutcome } from "../../src/db/index.js";
+import { createLogger } from "../../src/logging/index.js";
 import type { CatalogOriginLike } from "../../src/masking/index.js";
 import { columnKey, Semaphore, type Runtime } from "../../src/pipeline/index.js";
 import type { CompiledPolicy } from "../../src/policy/index.js";
 import { AUDIT_KEY, MemorySink, openTestWriter } from "./audit-catalogue.js";
+import { MemoryLogStream } from "./log-capture.js";
 import { validatorPolicy } from "./validator-fixtures.js";
 
 /** Fixture for pipeline and MCP tests. No network and no filesystem. */
@@ -75,6 +77,7 @@ export interface FixtureOptions {
 export interface McpFixture {
   readonly deps: Runtime;
   readonly sink: MemorySink;
+  readonly logs: MemoryLogStream;
   readonly audit: AuditWriter;
   readonly policy: CompiledPolicy;
   readonly executed: { sql: string; maxRows: number }[];
@@ -87,6 +90,8 @@ export async function createMcpFixture(options: FixtureOptions = {}): Promise<Mc
   const audit = await openTestWriter({ sink, key: AUDIT_KEY, instanceId: "inst-test" });
   const executed: { sql: string; maxRows: number }[] = [];
   const outcomes = options.outcomes ?? new Map<string, QueryExecutionOutcome>();
+  const logs = new MemoryLogStream();
+  const logger = createLogger({ stream: logs, now: () => 1_700_000_000_000 });
   const deps: Runtime = {
     policy,
     audit,
@@ -104,6 +109,7 @@ export async function createMcpFixture(options: FixtureOptions = {}): Promise<Mc
         },
       );
     },
+    logger,
     newTraceId: (() => {
       let n = 0;
       return () => {
@@ -113,5 +119,5 @@ export async function createMcpFixture(options: FixtureOptions = {}): Promise<Mc
     })(),
     close: () => audit.close(),
   };
-  return { deps, sink, audit, policy, executed };
+  return { deps, sink, logs, audit, policy, executed };
 }

@@ -37,6 +37,9 @@ First release. A local stdio MCP server for PostgreSQL 16, 17 and 18.
   output schemas, static tool text, read-only annotations, deterministic order, cache hints,
   `server/discover`, stdio transport. Requests rejected by the input schema and metadata tool
   calls are audited.
+- **Structured logging**: pinned `pino` 10.4.0 writes JSON lines to stderr with a fixed service name, ISO time and redaction of secret field names. Rejections log `traceId`, `tool`, `reasonCode` and time; SQL text, arguments, result rows and database error text are never logged. A failing log stream cannot crash the server.
+- **Load smoke test (M7)**: `tests/integration/load.test.ts` sends 300 concurrent requests in three rounds plus warmup on PostgreSQL 18 and checks the concurrency cap, that database sessions and TCP sockets close, bounded memory growth, and exact audit records (request and checkpoint records) with a valid chain.
+- **Startup self-checks on PostgreSQL 16, 17 and 18**: `tests/integration/self-check.test.ts` runs every startup self-check on each supported major (6 tests per major), including a real `startRuntime` startup, the view-owner warnings, and refusals for a superuser role and a grant on a denied column.
 - **CLI**: `start`, `config check`, `generate-grants`, `audit verify`, `audit summary`, `help`.
 - **Demo and docs**: `pnpm demo` (Docker PostgreSQL 18 with synthetic data, attack replay,
   L0 bypass checks, audit verify); generated `docs/attack-catalogue.md`,

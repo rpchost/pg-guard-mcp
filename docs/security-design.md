@@ -200,6 +200,13 @@ record); secrecy of SQL text when `sqlText` is `full` (the file mode check helps
 ### L5: Transport and process
 
 - stdio only. stdout is reserved for the protocol; all diagnostics go to stderr.
+- Server diagnostics are pino JSON lines on stderr with service `pg-guard-mcp`, ISO time and
+  redaction of secret field names (`password`, `secret`, `token`, `auditKey`, `key`,
+  `authorization`, `connectionString`, top level and one level deep). Every rejection logs
+  `traceId`, `tool` and `reasonCode`; SQL text, arguments, result rows and database error text are
+  never logged. Each log call is wrapped and Node streams get an `error` listener, so a failing
+  stream, a throwing write or a late stream error cannot crash the server. If stderr breaks, later
+  log lines are lost.
 - Strict Zod input and output schemas for the three tools; unknown properties are rejected.
 - Tool descriptions and titles are static text. Annotations are hints for the client, never a
   security control.
@@ -272,9 +279,10 @@ See [threat-model.md](threat-model.md) for the full table. In short:
 | Driver pins hold (extended protocol rejects stacked statements; byte accounting) | `tests/integration/driver.test.ts`, `tests/unit/db/` |
 | Search path is pinned in the query session | `tests/unit/db/executor.test.ts`, `tests/integration/hardening.test.ts` |
 | Hanging connect is bounded and the socket closes | `tests/unit/db/executor.test.ts`, `tests/unit/db/pg-session.test.ts` |
-| Startup self-checks refuse a role or grants that differ from the policy | `tests/integration/self-check.test.ts`, `tests/unit/db/self-check.test.ts` |
+| Startup self-checks refuse a role or grants that differ from the policy on PostgreSQL 16, 17 and 18 | `tests/integration/self-check.test.ts`, `tests/unit/db/self-check.test.ts` |
 | Audit chain detects edits, reordering and truncation with a checkpoint | `tests/unit/audit/`, `tests/attacks/audit/` |
-| No secret appears in logs or audit records | `tests/unit/audit/`, `tests/unit/loader/` |
+| Memory, sockets, sessions and audit records stay bounded under concurrent load | `tests/integration/load.test.ts` |
+| No secret, SQL text or result data appears in logs or audit records | `tests/unit/audit/`, `tests/unit/loader/`, `tests/unit/logging/`, `tests/mcp/server.test.ts`, `tests/integration/stdio.test.ts` |
 | Masked columns stay masked; origin mismatch drops the result | `tests/unit/masking/`, `tests/unit/pipeline/`, `tests/integration/mcp.test.ts` |
 | SDK input-schema refusals are audited | `tests/mcp/server.test.ts`, `tests/integration/mcp.test.ts` |
 | Tool schemas, order, `server/discover`, stdio end to end | `tests/mcp/server.test.ts`, `tests/integration/stdio.test.ts` |
@@ -291,7 +299,10 @@ See [threat-model.md](threat-model.md) for the full table. In short:
 - No per-query memory cap in PostgreSQL; work_mem and temp_file_limit are role settings.
 - One audit chain per process; no shared state across processes.
 - The MCP `tools/call` middleware seam is experimental in SDK 2.6.0.
-- Not done yet in the plan: load smoke test, parser/server differential on PostgreSQL 16 to 18
-  (see `PLAN.md`). V6 bad-certificate and wrong-hostname tests are done in
-  `tests/integration/tls.test.ts`. The coverage gate in CI, the mutation gate on all validator files
-  and the nightly fuzz workflow are in place.
+- Log redaction covers the listed secret field names at the top level and one level deep, not the
+  message string; callers must still never pass secrets, SQL text or result rows to the logger.
+- The load smoke test (`tests/integration/load.test.ts`) is on PostgreSQL 18 only and uses generous
+  memory limits; it catches leaks and unbounded growth, not small regressions or latency changes.
+  V6 bad-certificate and wrong-hostname tests are in `tests/integration/tls.test.ts`, the
+  parser/server differential is in `tests/integration/differential.test.ts`, and all other M7 gates
+  are in place.

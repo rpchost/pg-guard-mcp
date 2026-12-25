@@ -19,6 +19,7 @@ function metadataDeps(
     policy: fixture.deps.policy,
     columns,
     audit: fixture.deps.audit,
+    logger: fixture.deps.logger,
     newTraceId: fixture.deps.newTraceId,
     ...(now !== undefined ? { now } : {}),
   };
@@ -116,6 +117,18 @@ describe("audited metadata tools", () => {
     expect(described).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
     expect("columns" in described).toBe(false);
     expect(fixture.sink.lines).toEqual([]);
+    expect(fixture.logs.records()).toEqual([
+      expect.objectContaining({
+        level: 50,
+        tool: "list_tables",
+        reasonCode: "AUDIT_UNAVAILABLE",
+      }),
+      expect.objectContaining({
+        level: 50,
+        tool: "describe_table",
+        reasonCode: "AUDIT_UNAVAILABLE",
+      }),
+    ]);
   });
 
   it("fails closed when the completed record cannot be written", async () => {
@@ -140,5 +153,28 @@ describe("audited metadata tools", () => {
     const result = await runDescribeTable("public", "secrets", metadataDeps(fixture));
     expect(result).toMatchObject({ error: { code: "AUDIT_UNAVAILABLE" } });
     expect(JSON.stringify(result)).not.toContain("secrets");
+    expect(fixture.logs.records()[0]).toMatchObject({
+      level: 50,
+      tool: "describe_table",
+      reasonCode: "AUDIT_UNAVAILABLE",
+    });
+    expect(fixture.logs.lines.join("")).not.toContain("secrets");
+  });
+
+  it("logs a refusal with reason code and time, without the table name", async () => {
+    const fixture = await createMcpFixture();
+    await runDescribeTable("public", "secrets", metadataDeps(fixture));
+
+    const records = fixture.logs.records();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      service: "pg-guard-mcp",
+      level: 40,
+      time: "2023-11-14T22:13:20.000Z",
+      msg: "request rejected",
+      tool: "describe_table",
+      reasonCode: "TABLE_NOT_ALLOWED",
+    });
+    expect(fixture.logs.lines.join("")).not.toContain("secrets");
   });
 });

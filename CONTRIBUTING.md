@@ -9,8 +9,8 @@ reviewed for what they could weaken, not only for what they add.
   case in `tests/attacks/` (or the matching unit test) **before** the fix, and show that it failed
   before the change. A bug fix needs a test that would fail without it.
 - **Security review for sensitive changes.** A change to `src/sql/validator/`, `src/db/`,
-  `src/policy/`, `src/audit/`, `src/loader/`, `src/masking/`, `src/sanitize/` or `src/pipeline/`
-  needs a maintainer security review and a line in `docs/verify-log.md`. Update
+  `src/policy/`, `src/audit/`, `src/loader/`, `src/masking/`, `src/sanitize/`, `src/pipeline/` or
+  `src/logging/` needs a maintainer security review and a line in `docs/verify-log.md`. Update
   `docs/security-review-checklist.md` when you review a module.
 - **Do not weaken a check to make a test pass.** Fail closed: if in doubt, reject.
 - **One source of truth.** The compiled policy drives the validator, masking, tool listings and
@@ -51,9 +51,9 @@ demo need a running Docker daemon. CI runs on Node 24 and 26 and on PostgreSQL 1
 ## Module boundaries
 
 `pnpm boundaries` enforces the rules in `.dependency-cruiser.cjs`: no circular imports; only
-`src/db/` imports `pg`; only `src/mcp/` imports the MCP SDK; only `src/audit/` and `src/loader/`
-use `node:fs`; `config`, `policy`, `sql/validator`, `masking` and `sanitize` are pure. `tests/` and
-`scripts/` are outside `src/`.
+`src/db/` imports `pg`; only `src/mcp/` imports the MCP SDK; only `src/logging/` imports `pino`;
+only `src/audit/` and `src/loader/` use `node:fs`; `config`, `policy`, `sql/validator`, `masking`
+and `sanitize` are pure. `tests/` and `scripts/` are outside `src/`.
 
 ## Commits and pull requests
 

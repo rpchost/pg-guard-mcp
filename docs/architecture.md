@@ -38,6 +38,7 @@ build itself (`tsc` strict).
 | `db/` | `PgMetadataClient` (fixed parameterised queries), startup self-checks, `PgSession` + `PgSessionFactory`, `executeQuery`, safe error mapping, catalog origins | The only module that imports `pg` and `pg-cursor`. |
 | `audit/` | Canonical JSON, HMAC chain, JSONL file sink (mode check, write loop), serialised `AuditWriter`, verify, summary | The only module that writes files. Fail-closed errors. |
 | `pipeline/` | `startRuntime`, `runQuery`, metadata tool flows, semaphore, result framing, pipeline error codes | Connects the modules; no protocol code. |
+| `logging/` | `Logger` contract, pino JSON logger to stderr with secret-field redaction, noop logger | The only module that imports `pino`. |
 | `mcp/` | `McpServer` factory, three tools with strict schemas, `tools/call` middleware for `INVALID_INPUT` audit records, `serveStdio` | The only module that imports `@modelcontextprotocol/server`. |
 | `cli/` | Argument parsing, output formatting, exit codes | Calls loader, policy, pipeline, audit, MCP stdio. |
 
@@ -46,6 +47,7 @@ Dependency rules in CI:
 - no circular imports;
 - only `src/db/` imports `pg` or `pg-cursor`;
 - only `src/mcp/` imports the MCP SDK;
+- only `src/logging/` imports `pino`;
 - only `src/audit/` and `src/loader/` import `node:fs`;
 - `config`, `policy`, `sql/validator`, `masking` and `sanitize` are pure: no filesystem, network,
   database, SDK or impure project modules.

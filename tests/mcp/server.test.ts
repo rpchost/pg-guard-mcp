@@ -119,6 +119,17 @@ describe("MCP server (in-process client)", () => {
         arguments: { sql: VALID_SQL, extra: true },
       });
       expect(bad.isError).toBe(true);
+      expect(
+        fixture.logs
+          .records()
+          .some(
+            (record) =>
+              record.tool === "query" &&
+              record.reasonCode === "INVALID_INPUT" &&
+              record.level === 40,
+          ),
+      ).toBe(true);
+      expect(fixture.logs.lines.join("")).not.toContain("extra");
 
       const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
       expect(verified.ok).toBe(true);
@@ -187,6 +198,12 @@ describe("MCP server (in-process client)", () => {
       });
       expect(structured(secret)).toMatchObject({ error: { code: "COLUMN_DENIED" } });
       expect(JSON.stringify([star, drop, secret])).not.toContain("customers ssn");
+      expect(fixture.logs.records().map((record) => record.reasonCode)).toEqual([
+        "STAR_NOT_ALLOWED",
+        "NOT_SELECT",
+        "COLUMN_DENIED",
+      ]);
+      expect(fixture.logs.lines.join("")).not.toContain("DROP TABLE");
 
       const verified = verifyAudit(fixture.sink.lines.join(""), { key: AUDIT_KEY });
       expect(verified.ok).toBe(true);

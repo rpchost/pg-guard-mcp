@@ -1055,3 +1055,198 @@ not change the product.
 - `pnpm typecheck`: pass.
 - `pnpm exec vitest run --config vitest.integration.config.ts tests/integration/tls.test.ts`: pass, 3 tests.
 - Not re-run: the full integration suite and `pnpm check` (the change is test-only and does not touch src).
+## 2026-12-22 - M7 gate: parser/server differential on PostgreSQL 16, 17 and 18
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 16, 17, 18.
+
+### What was added
+
+- `tests/integration/differential.test.ts`: 159 tests (53 per major).
+  - Encoding and version checks: `server_encoding = UTF8`, `standard_conforming_strings = on`,
+    server major <= 18 (the parser major).
+  - For every catalogue case the validator accepts: `EXPLAIN <sql>` must parse and plan on the
+    real server. A failure is reported only when the SQLSTATE is a parse-level code (42601 and
+    similar); runtime errors such as a bad literal value are not parser differentials.
+  - For every catalogue case the validator rejects for a parse-level reason (PARSE_ERROR,
+    EMPTY_QUERY, QUERY_TOO_LONG, NUL_BYTE, INVALID_UNICODE): `EXPLAIN <sql>` must fail on the
+    real server.
+- `PARSE_LEVEL_CODES` excludes MULTI_STATEMENT, NOT_SELECT, UNKNOWN_NODE and the rest, because
+  those are policy decisions: the server can parse those statements, and stacked statements are
+  already covered by the extended-protocol pin in `tests/integration/driver.test.ts`.
+
+### Checks run
+
+- `pnpm typecheck`: pass.
+- `pnpm exec vitest run --config vitest.integration.config.ts tests/integration/differential.test.ts`:
+  pass, 159 tests.
+- Full integration suite: 7 files, 203 tests, pass.
+- `pnpm lint`, `pnpm format:check`: pass.
+- Not re-run: `pnpm check` and `pnpm mutation` (the change is test-only).
+
+## 2026-12-24 - M6/M7 pino logging
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 18.
+
+### V10 - pino facts (checked before use)
+
+- Command: `npm view pino version dist-tags --json`; installed `pino@10.4.0` (exact pin, runtime
+  dependency) with `pnpm add -E pino@10.4.0`.
+- Pino 10 is CommonJS; `import pino from "pino"` works under ESM on Node 26.
+- `redact: { paths, censor }` replaces listed fields at the top level and one nested level
+  (`*.password`). Deep recursive redaction is not built in; the list covers the secret field names
+  we use.
+- A custom `timestamp` function injects the clock (fixed time in tests). `safe: true` handles
+  circular objects.
+- A destination stream whose `write` throws makes pino throw out of the log call. `createLogger`
+  wraps every call in `try`/`catch`, so a log line cannot crash the server (source plan A09).
+- An invalid level makes the pino factory throw; `createLogger` catches it and returns a noop logger.
+
+### Code and wiring
+
+- `src/logging/logger.ts`: `Logger` contract (`debug`, `info`, `warn`, `error`), `createLogger`
+  (pino JSON lines, service `pg-guard-mcp`, ISO time, redaction of `password`, `secret`, `token`,
+  `auditKey`, `key`, `authorization`, `connectionString` at top level and one level deep),
+  `createNoopLogger`, `REDACT_PATHS`. Default stream is `process.stderr`; stdout is never written.
+- `src/logging/index.ts`: exports. `src/logging` is the only module that imports pino
+  (`.dependency-cruiser.cjs` rule `only-logging-imports-pino`; pure modules still cannot import
+  `src/logging`).
+- `src/cli/main.ts`: `start` writes its report, warnings, errors and banner through pino to stderr,
+  and passes the logger into `startRuntime`.
+- `src/pipeline/start.ts`: `Runtime` carries the injected `logger` (default noop for direct callers).
+- `src/pipeline/query.ts`, `src/pipeline/metadata.ts`, `src/mcp/tools.ts`: every rejection logs a
+  `warn` with `traceId`, `tool`, `reasonCode` and the pino time; audit-write failures log an
+  `error` with `AUDIT_UNAVAILABLE`; policy mismatches log `INTERNAL_POLICY_MISMATCH`; tool handler
+  failures log `INTERNAL`. SQL text, arguments, result rows and database error text are never logged.
+- `tests/support/log-capture.ts`: `MemoryLogStream` parses JSON lines in tests.
+
+### Tests added
+
+- `tests/unit/logging/logger.test.ts` (10): JSON line shape with fixed clock; debug level filter;
+  default stderr stream and never stdout; redaction top-level and nested (no secret value in the raw
+  line); a failing stream does not throw; late stream error listener; a stream that refuses the
+  error listener; circular field and broken clock do not throw; invalid pino level falls back to
+  noop; noop logger.
+- `tests/unit/pipeline/query.test.ts`: refusal log has reason code and time and no SQL text or
+  result data; audit-failure and policy-mismatch log entries; thrown executor text not logged.
+- `tests/unit/pipeline/metadata.test.ts`: refusal and audit-failure log entries; table name not
+  logged.
+- `tests/mcp/server.test.ts`: input-schema rejection logs `INVALID_INPUT` without arguments;
+  validator rejections log reason codes without SQL text.
+- `tests/integration/stdio.test.ts`: spawned CLI stderr is pino JSON lines (service, time, msg),
+  includes the banner and a `COLUMN_DENIED` reject line, and holds no SQL text or secret.
+
+### Review on 2026-12-24 and hardening fix
+
+- Re-read all `logger.*` call sites: query, metadata and tool code pass only fixed messages and
+  `traceId`, `tool`, `reasonCode`; the CLI passes the self-check report, fixed warnings, safe startup
+  error text and SDK error text. No SQL text, arguments, rows, database error text or secrets are
+  passed.
+- pino redaction applies to fields, not the `msg` string; the `Logger` comment and the checklist
+  record this limit. All messages are constant or safe text.
+- Finding fixed: a late stream error (for example EPIPE on a closed stderr pipe) would have been an
+  unhandled `error` event, and the CLI passed a wrapper stream that hid the real stream.
+  `createLogger` now attaches an `error` listener to Node streams, and `start` uses `process.stderr`
+  directly on the default path unless a test injects a stderr writer. If stderr breaks, later log
+  lines are lost and the server keeps serving.
+- Tests added for the late stream error listener and for a stream that refuses the listener (logger
+  tests now 10). `src/logging/logger.ts` coverage stays 100% in all four measures.
+
+### Checks run
+
+- `pnpm check`: pass (lint, typecheck, 28 test files, 525 passed, 3 skipped, boundaries, build,
+  docs:check).
+- `pnpm test:coverage`: pass; overall 94.74% statements, 93.3% branches, 92.03% functions, 95.46%
+  lines. `src/logging/logger.ts` is 100% in all four.
+- `pnpm test:integration`: pass, 7 files, 203 tests on PostgreSQL 16, 17 and 18.
+- `pnpm format:check` and `pnpm docs:check`: pass.
+- Not run: `pnpm mutation` (the validator is unchanged, about 28 minutes); GitHub CI (not pushed).
+
+## 2026-12-24 - M7 gate: load smoke test
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 18.
+
+### What was added
+
+- `tests/integration/load.test.ts`: one test on PostgreSQL 18 through `startRuntime` and `runQuery`
+  with the real executor, masking, semaphore and audit writer.
+- Requests: 10 warmup allowed queries, then 3 rounds of 100 concurrent requests. In each round 60
+  are allowed queries (5 rows with a masked email) and 40 are rejected `SELECT ssn` queries. 310
+  requests in total: 190 allowed and 120 rejected.
+- Session bound: a separate admin client samples `pg_stat_activity` every 10 ms during the load.
+  Peak sessions for the reader role with `application_name = 'pg-guard-mcp'` must be above 0 and no
+  more than `maxConcurrent` (4).
+- Session and socket cleanup: after all requests, the reader session count must return to 0, and
+  the Node `TCPSocketWrap` count from `process.getActiveResourcesInfo()` must return to the start
+  value.
+- Memory bound: after a forced garbage collection (`v8.setFlagsFromString("--expose-gc")` plus
+  `vm.runInNewContext("gc")`), heap growth must be under 64 MiB and RSS growth under 192 MiB.
+  These are smoke-test limits with margin, not a benchmark.
+- Audit records: the chain must verify with the key and hold exactly 500 request records (190
+  started, 190 completed, 120 rejected, 0 error), 5 checkpoint records (default
+  `checkpointEvery: 100`), 310 unique trace ids, every rejection `COLUMN_DENIED`, and every
+  completed record `rowCount: 5`.
+- Correct results under load: every allowed response has columns `id, contact`, 5 rows, each
+  contact `***@example.com`, and no raw `a@example.com` value.
+- Step 18 in `PLAN.md` and the security design claim table record the test.
+
+### Checks run
+
+- `pnpm check`: pass (lint, typecheck, 28 unit test files, 525 passed, 3 skipped, boundaries, build,
+  docs:check).
+- `pnpm exec vitest run --config vitest.integration.config.ts tests/integration/load.test.ts`:
+  pass, 1 test (6.4 s test time, 10.1 s including container start).
+- `pnpm test:integration`: pass, 8 files, 204 tests on PostgreSQL 16, 17 and 18.
+- `pnpm format:check`: pass.
+- Not run: `pnpm mutation` (the validator is unchanged); GitHub CI (not pushed).
+
+### Limits
+
+- The test runs on PostgreSQL 18 only. It uses the default `maxConcurrent` of 4.
+- Peak session sampling is every 10 ms, so a very short spike between samples could be missed; the
+  semaphore unit tests and the exact peak assertion cover the cap.
+- The memory limits are generous. The test catches leaked sockets or large retained memory, not
+  small regressions, latency or throughput. It is a smoke test, not a benchmark.
+
+## 2026-12-25 - Load smoke test review; startup self-checks live on PostgreSQL 16 and 17
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 16, 17, 18.
+
+### Fresh-eyes review of the load smoke test
+
+- Simplified `tests/integration/load.test.ts`:
+  - one shared `READER_SESSIONS_SQL` query and `readerSessionCount` helper for the sampler and
+    the drained check (no second copy of the SQL);
+  - `EXPECTED_RECORDS` is now `EXPECTED_ALLOWED * 2 + EXPECTED_REJECTED`;
+  - `runLoadRound` checks each result in place and returns nothing; the manual allowed/rejected
+    counters and the counter assertions were removed (the request pattern and expected totals are
+    fixed);
+  - removed the duplicate socket assertion after the `waitFor` success assertion.
+- No check was weakened: sessions, sockets, memory, result correctness and audit records are all
+  still asserted with the same limits.
+
+### Startup self-checks live on PostgreSQL 16, 17 and 18
+
+- `tests/integration/self-check.test.ts` now uses `describe.each(PG_MAJORS)` and has 6 tests per
+  major (18 tests in total):
+  - all checks pass (except the expected `connection.tls` warning for an insecure local
+    connection) on a role from the generated grants script;
+  - `startRuntime` starts with `startup self-checks: passed` and reports
+    `server major 16/17/18 is supported`;
+  - the view owner warnings appear only for the view without `security_invoker`;
+  - a superuser role is refused;
+  - a grant on a denied column is refused;
+  - the reader role cannot write or read a denied column, and the data checksum is unchanged.
+- Result: pass on PostgreSQL 16, 17 and 18. No product defect was found on 16 or 17; no source
+  change was needed.
+- `PLAN.md` M3 row and section 13 item 19, `CHANGELOG.md` and the security design claim table
+  are updated.
+
+### Checks run
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`: pass.
+- `pnpm exec vitest run --config vitest.integration.config.ts tests/integration/load.test.ts tests/integration/self-check.test.ts`:
+  pass, 2 files, 19 tests (load 1; self-check 18). Load test 5.5 s test time.
+- `pnpm check`: pass (28 unit test files, 525 passed, 3 skipped, boundaries, build, docs:check).
+- `pnpm test:integration`: pass, 8 files, 217 tests on PostgreSQL 16, 17 and 18 (self-check 18
+  tests, load 1 test).
+- Not run: `pnpm mutation` (no source change); GitHub CI (not pushed).

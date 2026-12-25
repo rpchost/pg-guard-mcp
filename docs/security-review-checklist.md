@@ -5,7 +5,7 @@ Record each answer as "ok", "fixed" (with the change and test) or "limit" (accep
 README or `docs/verify-log.md`). Do this again after any change to a sensitive module.
 
 Sensitive modules: `sql/validator`, `masking`, `sanitize`, `audit`, `loader`, `db`, `pipeline`, `mcp`,
-plus `config` and `policy` because they define the allowlists and the generated grants.
+`logging`, plus `config` and `policy` because they define the allowlists and the generated grants.
 
 ## Checklist
 
@@ -113,7 +113,29 @@ check the role `search_path`, because the query session no longer relies on it.
 | 7.7 | Are the tool annotations, order, descriptions and cache hints static and deterministic? |
 
 Result on 2026-12-22: ok. No change (the M6 audit gaps were closed earlier the same day). Limit:
-`server.server.use` is marked experimental in SDK 2.6.0.
+`server.server.use` is marked experimental in SDK 2.6.0. On 2026-12-24 pino logging was added:
+`src/logging/` writes JSON lines to stderr with secret-field redaction, and a failing stream cannot
+crash the process (checked under section 8).
+
+### 8. Logging (`src/logging/`)
+
+| #   | Question                                                                                                   |
+| --- | ---------------------------------------------------------------------------------------------------------- |
+| 8.1 | Do all server diagnostics go to stderr as pino JSON lines, so stdout stays protocol-only? |
+| 8.2 | Does every rejection log a reason code and a time, without SQL text, arguments, result data or database error text? |
+| 8.3 | Are secret field names redacted at the top level and one level deep? |
+| 8.4 | Does a failing stream, late stream error (for example EPIPE), broken clock or bad pino option never crash the process? |
+| 8.5 | Is pino imported only by `src/logging/`, and is the logger injected into the pipeline and tools? |
+
+Result on 2026-12-24: ok. `src/logging/logger.ts` has 100% coverage; `tests/unit/logging/logger.test.ts`
+covers redaction, level filtering, stderr-only output, a throwing stream, a stream that rejects
+the error listener, a late stream error listener, a broken clock and a circular object. Rejection
+logs are tested in `tests/unit/pipeline/query.test.ts`, `tests/unit/pipeline/metadata.test.ts`,
+`tests/mcp/server.test.ts` and `tests/integration/stdio.test.ts`. Review fix: `createLogger` adds an
+`error` listener to Node streams and the CLI uses the real stderr stream on the default path, so a
+late stream error cannot become an uncaught exception. Limit: redaction covers the listed field
+names only, not the message string; callers must never pass secrets, SQL text or result rows to
+the logger. If stderr breaks, later log lines are lost and the server keeps serving.
 
 ## Findings fixed on 2026-12-22
 
@@ -130,9 +152,11 @@ Result on 2026-12-22: ok. No change (the M6 audit gaps were closed earlier the s
 
 ## Open items after this review (not security bugs)
 
-- Manual test with Claude Desktop or Claude Code; pino logging (both open since M6).
+- Manual test with Claude Desktop or Claude Code (open since M6). Pino logging is done
+  (2026-12-24); see `docs/verify-log.md`.
 - V6: bad-certificate and wrong-hostname checks done in `tests/integration/tls.test.ts` (test CA, no product CA option).
-- M7 checks not done yet: load smoke test, parser/server differential on PostgreSQL 16 to 18.
-  Done: coverage gate in CI, mutation gate over all validator files, nightly fuzz workflow.
+- M7 checks done: coverage gate in CI, mutation gate over all validator files, nightly fuzz
+  workflow, load smoke test (`tests/integration/load.test.ts`), parser/server differential on
+  PostgreSQL 16 to 18 (`tests/integration/differential.test.ts`).
 - `describe_table` and the result-origin check use the metadata snapshot taken at startup; a schema
   change needs a server restart (a changed id is detected and the result is dropped).

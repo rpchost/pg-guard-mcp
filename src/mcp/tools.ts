@@ -131,6 +131,7 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
     policy: deps.policy,
     columns: deps.columns,
     audit: deps.audit,
+    logger: deps.logger,
     newTraceId: deps.newTraceId,
   };
 
@@ -155,15 +156,26 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
     if (inputSchemas[name].safeParse(params?.arguments ?? {}).success) {
       return next(request, ctx);
     }
+    const traceId = deps.newTraceId();
     try {
       await deps.audit.reject({
-        traceId: deps.newTraceId(),
+        traceId,
         tool: name,
         reasonCode: INVALID_INPUT_CODE,
       });
     } catch {
+      deps.logger.error("audit write failed", {
+        traceId,
+        tool: name,
+        reasonCode: AUDIT_UNAVAILABLE_CODE,
+      });
       return toolResult(toolError(AUDIT_UNAVAILABLE_CODE, AUDIT_UNAVAILABLE_MESSAGE));
     }
+    deps.logger.warn("request rejected", {
+      traceId,
+      tool: name,
+      reasonCode: INVALID_INPUT_CODE,
+    });
     return next(request, ctx);
   });
 
@@ -180,6 +192,7 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
       try {
         return toolResult(await runListTables(schema, metadataDeps));
       } catch {
+        deps.logger.error("tool handler failed", { tool: "list_tables", reasonCode: "INTERNAL" });
         return internalError();
       }
     },
@@ -198,6 +211,10 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
       try {
         return toolResult(await runDescribeTable(schema, table, metadataDeps));
       } catch {
+        deps.logger.error("tool handler failed", {
+          tool: "describe_table",
+          reasonCode: "INTERNAL",
+        });
         return internalError();
       }
     },
@@ -221,6 +238,7 @@ export function registerTools(server: McpServer, deps: ServerDeps): void {
         );
         return toolResult(result);
       } catch {
+        deps.logger.error("tool handler failed", { tool: "query", reasonCode: "INTERNAL" });
         return internalError();
       }
     },

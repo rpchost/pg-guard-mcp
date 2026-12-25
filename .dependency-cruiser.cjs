@@ -16,6 +16,13 @@ module.exports = {
       to: { path: "^(node_modules/)?(pg|pg-cursor)(/|$)" },
     },
     {
+      name: "only-logging-imports-pino",
+      comment: "Only src/logging may import pino (source plan section 5 and 9.1).",
+      severity: "error",
+      from: { path: "^src/", pathNot: "^src/logging/" },
+      to: { path: "^(node_modules/)?pino(/|$)" },
+    },
+    {
       name: "only-mcp-imports-sdk",
       comment: "Only src/mcp may import the MCP SDK (source plan section 9.1).",
       severity: "error",

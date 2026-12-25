@@ -125,11 +125,29 @@ describe("stdio server end to end (spawned CLI, real PostgreSQL 18)", () => {
       await client.close();
     }
 
-    // Logs went to stderr, never stdout, and hold no secret.
+    // Logs went to stderr, never stdout, as pino JSON lines, and hold no secret or SQL text.
     expect(stderrText).toContain("startup self-checks: passed");
     expect(stderrText).toContain("MCP server is listening on stdio");
     expect(stderrText).not.toContain(READER_PASSWORD);
     expect(stderrText).not.toContain(AUDIT_KEY);
+    const logLines = stderrText.split("\n").filter((line) => line.length > 0);
+    expect(logLines.length).toBeGreaterThanOrEqual(3);
+    const logRecords = logLines.map((line) => JSON.parse(line) as Record<string, unknown>);
+    for (const record of logRecords) {
+      expect(record.service).toBe("pg-guard-mcp");
+      expect(typeof record.time).toBe("string");
+      expect(typeof record.msg).toBe("string");
+    }
+    expect(logRecords.some((record) => record.msg === "MCP server is listening on stdio")).toBe(
+      true,
+    );
+    expect(
+      logRecords.some(
+        (record) =>
+          record.tool === "query" && record.reasonCode === "COLUMN_DENIED" && record.level === 40,
+      ),
+    ).toBe(true);
+    expect(stderrText).not.toContain("SELECT ssn");
 
     const text = await readFile(auditPath, "utf8");
     const verified = verifyAudit(text, { key: AUDIT_KEY });
