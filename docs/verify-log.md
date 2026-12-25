@@ -1408,3 +1408,26 @@ Review of `.github/workflows/release.yml` before the `v0.1.0` tag.
 - Manual `pnpm mutation` run before release (last score 80.62%); it is not in CI.
 - Final steps: commit and push this change; close Dependabot PR #2; wait for green CI on `main`;
   create the signed `v0.1.0` tag and GitHub release.
+
+## 2026-12-25 - Pre-release mutation run
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash.
+
+### Mutation gate over all validator files
+
+- Command: `pnpm mutation` (Stryker config unchanged: all `src/sql/validator/*.ts` except
+  `types.ts` and `index.ts`, break at 80%). Result: pass, exit 0. Score **80.23%** (covered
+  81.10%) is above the 80% break.
+- Run: 2446 killed, 9 timed out, 572 survived, 33 no coverage, 0 errors (3060 mutants in 6 files).
+  Run time 35m47s.
+- Per file: `allowlists.ts` 79.03%, `errors.ts` 75.00%, `fingerprint.ts` 60.00%, `limits.ts` 100%,
+  `parser.ts` 100%, `validator.ts` 80.66%.
+- Compared with the 2026-12-22 run (80.62%): the score is 0.39 points lower. `validator.ts` went
+  up (80.42% to 80.66%). `allowlists.ts` (95.16% to 79.03%), `fingerprint.ts` (73.33% to 60.00%)
+  and `errors.ts` (100% to 75.00%) went down.
+- Note: the margin to the 80% break is small (7 detected mutants above the threshold). No source
+  or test file changed in this step.
+- Report: `reports/mutation/mutation.json` (generated, not tracked).
+- Checks run: `pnpm mutation` only. `pnpm check` was not re-run because no source or test file
+  changed.
+- Release blocker "manual `pnpm mutation` run before release" is now done.
