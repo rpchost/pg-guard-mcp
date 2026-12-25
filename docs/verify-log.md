@@ -1250,3 +1250,12 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 16, 17, 
 - `pnpm test:integration`: pass, 8 files, 217 tests on PostgreSQL 16, 17 and 18 (self-check 18
   tests, load 1 test).
 - Not run: `pnpm mutation` (no source change); GitHub CI (not pushed).
+
+## 2026-12-25 - Status docs update
+
+- Updated `PLAN.md` status text: intro, M4/M5/M7/M8 rows, section 9 CI gate status and section 13
+  items. Updated the open items in `docs/security-review-checklist.md` and set the `CHANGELOG.md`
+  heading to `Unreleased` because npm publish has not run.
+- Latest commit `665f6ef` is pushed by the maintainer; the working tree is clean. The CI result for
+  this commit is not known here.
+- Checks run: `pnpm docs:check`, `pnpm format:check`.
