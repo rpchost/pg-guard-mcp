@@ -1259,3 +1259,45 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 16, 17, 
 - Latest commit `665f6ef` is pushed by the maintainer; the working tree is clean. The CI result for
   this commit is not known here.
 - Checks run: `pnpm docs:check`, `pnpm format:check`.
+
+## 2026-12-25 - Tarball install test and README quick start
+
+Host: Windows, Node v26.13.0, npm 11.20.0, pnpm 12.30.1, Git Bash, Docker PostgreSQL 18
+(`postgres:18-alpine`).
+
+### What was tested
+
+- `pnpm build && pnpm pack --pack-destination <temp folder>`: tarball `pg-guard-mcp-0.1.0.tgz`
+  (119 kB). Contents: `dist/`, `LICENSE`, `README.md`, `SECURITY.md`, `CHANGELOG.md`; no `src/`
+  or `tests/`.
+- Clean install in a new temp folder: `npm init -y` and `npm install <tarball>` added 35 packages;
+  the installed bin `node_modules/.bin/pg-guard-mcp help` worked.
+- Test database: `postgres:18-alpine` on a random local port with database `appdb` and a
+  `customers` table with the five README example columns and 5 rows.
+- Config: the README quick-start YAML with `host: 127.0.0.1`, the mapped port and `ssl: insecure`
+  (the local container has no TLS; the README example uses `verify-full`).
+- First run, following the README literally:
+  - `pg-guard-mcp config check`: exit 0; one warning for `ssl: insecure`.
+  - `pg-guard-mcp generate-grants > grants.sql` and `psql -v ON_ERROR_STOP=1 -f grants.sql` as
+    admin: exit 0.
+  - `pg-guard-mcp start`: failed with exit 1 and
+    `startup failed: the database metadata could not be read`. The generated script creates
+    `mcp_reader` without a password, and the README did not say to set one.
+  - After `ALTER ROLE mcp_reader PASSWORD '...'`: the startup self-checks passed (only the
+    expected `connection.tls` warning), and the server listened on stdio.
+  - MCP client (SDK client, pinned 2026-07-28): listed the three tools; allowed query
+    `SELECT id, email AS contact FROM customers WHERE id < 3 ORDER BY id` returned 2 rows with
+    masked emails `***@example.com`; `SELECT ssn FROM customers` returned `COLUMN_DENIED`.
+  - `pg-guard-mcp audit verify ./audit/pg-guard-audit.jsonl`: `Audit OK: 3 records, chain intact
+    (keyed)`.
+  - `pg-guard-mcp audit summary ./audit/pg-guard-audit.jsonl`: started=1, completed=1, rejected=1;
+    `COLUMN_DENIED: 1`.
+
+### Fix and rerun
+
+- Added the missing password step to README quick start step 3:
+  `psql -c "ALTER ROLE mcp_reader PASSWORD '...'"`, using the same value as `PG_GUARD_PASSWORD`.
+- Reran the clean install test from a new tarball, following the updated quick start without any
+  extra manual step: config check, generate-grants, run the grants, set the role password, start,
+  MCP query, denied query, audit verify and audit summary all passed with the same results.
+- Checks run: `pnpm docs:check`, `pnpm format:check`.

@@ -72,6 +72,12 @@ and grant column privileges.
    psql -v ON_ERROR_STOP=1 -f grants.sql
    ```
 
+   Then set a password for the role (use the same value as `PG_GUARD_PASSWORD` in the next step):
+
+   ```sh
+   psql -c "ALTER ROLE mcp_reader PASSWORD '...'"
+   ```
+
 4. Set the secrets and check the config. A password file (`passwordFile`) is safer than an env
    value in the MCP client config, which often stores `env` values as plain text.
 
