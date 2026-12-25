@@ -5,6 +5,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    ignore:
+      # typescript-eslint 8.x does not support TypeScript 7 (peer range >=4.8.4 <6.1.0;
+      # https://github.com/typescript-eslint/typescript-eslint/issues/10940).
+      # Revisit after the v0.1.0 release when typescript-eslint supports it.
+      - dependency-name: typescript
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: github-actions
     directory: "/"
     schedule:

@@ -1341,3 +1341,36 @@ Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker (gitleaks image).
 - `pnpm format:check`, `pnpm docs:check`, `pnpm check`: pass.
 - Not run: the new GitHub workflows (they run after push). Gitleaks reports no license needed for a
   personal account; `GITLEAKS_LICENSE` is only for organization accounts.
+
+## 2026-12-25 - Dependabot pull requests and TypeScript 7
+
+After the supply-chain commit `fe245a7` reached `main`, Dependabot opened three pull requests.
+The `Dependabot Updates` workflow runs are the bot's own lockfile update jobs; they are not
+commits from other people.
+
+### Results on GitHub (read with the GitHub API)
+
+- PR #1, typescript-eslint 8.76.0 to 8.77.0: CI #16 and CodeQL #2 passed.
+- PR #3, globals 17.15.0 to 17.15.1: CI #18 and CodeQL #4 passed.
+- PR #2, typescript 5.9.3 to 7.1.2: CI #17 failed. The failed step is `Lint` in `Checks (Node 24)`
+  and `Checks (Node 26)`. Integration, supply-chain, gitleaks and CodeQL passed on that PR.
+- On the push to `main`: CI #15, CodeQL #1 and the gitleaks secret scan passed. Nightly fuzz scheduled
+  runs #1 to #3 passed.
+
+### Cause of the PR #2 failure
+
+- Reproduced in a temporary worktree at `origin/pr/2` with `pnpm install --frozen-lockfile` and
+  `pnpm lint`. Exit code 2 with:
+  `typescript-eslint does not support TS 7.0.` (the check throws when the TypeScript major is 7 or
+  more; see `typescript-eslint/typescript-eslint#10940`).
+- `npm view typescript-eslint@8.77.0 peerDependencies` gives
+  `"typescript": ">=4.8.4 <6.1.0"`, so the bump from PR #1 does not change this.
+- Difference from the source plan: none in our code. The TypeScript 7 bump is blocked by an upstream
+tool. TypeScript 7 side-by-side with the TypeScript 6 API is possible, but it changes the lint
+setup and is not needed for v0.1.0.
+
+### Change
+
+- `.github/dependabot.yml`: ignore TypeScript major updates. Minor and patch updates stay enabled.
+  Close PR #2 without merging. Revisit TypeScript 7 after v0.1.0 when typescript-eslint supports it.
+- Check after the edit: `pnpm format:check` and a YAML parse of `.github/dependabot.yml`.
