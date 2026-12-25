@@ -69,8 +69,13 @@ and `sanitize` are pure. `tests/` and `scripts/` are outside `src/`.
 2. Run `pnpm check` and `pnpm test:integration`.
 3. Commit, tag `v<version>`, push the tag, and create a GitHub release for it.
 4. The `Release` workflow (`.github/workflows/release.yml`) runs the checks and publishes to npm
-   with provenance through OIDC trusted publishing (no long-lived token) or the `NPM_TOKEN`
-   secret. The job verifies that the tag matches `package.json`.
+   with provenance. The job verifies that the tag matches `package.json` and that the tag commit
+   is on `main`.
+5. First publish: npm trusted publishing can be configured only after the package exists, so set
+   the `NPM_TOKEN` repository secret (an npm granular token with publish access) for `v0.1.0`.
+   After the first publish, add the trusted publisher for `rpchost/pg-guard-mcp` and workflow
+   `release.yml` on npmjs.com, then remove the `NODE_AUTH_TOKEN` line from the workflow and
+   delete the secret.
 
 ## Security reports
 

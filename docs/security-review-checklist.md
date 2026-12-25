@@ -153,8 +153,9 @@ the logger. If stderr breaks, later log lines are lost and the server keeps serv
 ## Open items after this review (not security bugs)
 
 - Manual test with Claude Desktop or Claude Code (open since M6).
-- Release steps still open: npm publish with provenance, the `v0.1.0` tag/GitHub release, the demo
-  GIF, the launch article and directory submissions (see `PLAN.md`).
+- Release steps still open: npm publish with provenance (first publish needs the `NPM_TOKEN`
+  secret; trusted publishing can be set up after the package exists), the `v0.1.0` tag/GitHub
+  release, the demo GIF, the launch article and directory submissions (see `PLAN.md`).
 - V6: bad-certificate and wrong-hostname checks done in `tests/integration/tls.test.ts` (test CA, no product CA option).
 - M7 checks done: coverage gate in CI, mutation gate over all validator files, nightly fuzz
   workflow, load smoke test (`tests/integration/load.test.ts`), parser/server differential on

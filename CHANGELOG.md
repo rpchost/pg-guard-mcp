@@ -4,7 +4,7 @@ All notable changes to this project are recorded in this file. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-25
 
 First release. A local stdio MCP server for PostgreSQL 16, 17 and 18.
 

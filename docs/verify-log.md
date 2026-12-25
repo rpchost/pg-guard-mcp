@@ -1374,3 +1374,37 @@ setup and is not needed for v0.1.0.
 - `.github/dependabot.yml`: ignore TypeScript major updates. Minor and patch updates stay enabled.
   Close PR #2 without merging. Revisit TypeScript 7 after v0.1.0 when typescript-eslint supports it.
 - Check after the edit: `pnpm format:check` and a YAML parse of `.github/dependabot.yml`.
+
+## 2026-12-25 - Release workflow review and CHANGELOG date
+
+Review of `.github/workflows/release.yml` before the `v0.1.0` tag.
+
+### Findings and changes
+
+- The workflow now checks that the release tag commit is on `origin/main`
+  (`git merge-base --is-ancestor HEAD FETCH_HEAD`; checkout uses `fetch-depth: 0`).
+- The publish job has `timeout-minutes: 20`.
+- Auth comment fixed: npm trusted publishing can be set up only on an existing package (npm docs:
+  package settings page, and `npm trust` requires the package to exist). `npm view pg-guard-mcp`
+  returns 404, so the first publish needs the `NPM_TOKEN` secret. After the first publish,
+  configure the trusted publisher for `rpchost/pg-guard-mcp` and workflow `release.yml`, then
+  remove the `NODE_AUTH_TOKEN` line and the secret. `CONTRIBUTING.md` and `PLAN.md` say the same.
+- `CHANGELOG.md`: heading changed from `## [0.1.0] - Unreleased` to `## [0.1.0] - 2026-12-25`.
+- Checked: `node -p "require('./package.json').version"` prints `0.1.0` (the tag check uses it);
+  `SERVER_INFO.version` in `src/mcp/server.ts` is `0.1.0`; all four Actions in the release
+  workflow are SHA-pinned; `id-token: write` and `contents: read` are set; no git tags exist yet
+  locally or on `origin`.
+- Checks run: YAML parse of all workflow files, `pnpm format:check`, `pnpm docs:check`.
+- Not checked here: the workflow itself (it runs on a published GitHub release), npm account
+  login (`npm whoami` returns `ENEEDAUTH`), and the repository settings.
+
+### Remaining release blockers
+
+- Manual desktop MCP client test (Claude Desktop or Claude Code) is still open.
+- npm account: enable 2FA; create a granular token with publish access and add it as the
+  `NPM_TOKEN` repository secret for the first publish. After the first publish, configure
+  trusted publishing and remove the token.
+- GitHub repository settings: branch protection on `main`, tag ruleset for `v*`, signed tags.
+- Manual `pnpm mutation` run before release (last score 80.62%); it is not in CI.
+- Final steps: commit and push this change; close Dependabot PR #2; wait for green CI on `main`;
+  create the signed `v0.1.0` tag and GitHub release.
