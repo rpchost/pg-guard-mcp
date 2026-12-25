@@ -48,7 +48,9 @@ First release. A local stdio MCP server for PostgreSQL 16, 17 and 18.
 - **Engineering**: strict TypeScript, ESLint type-checked, Prettier, Vitest with 90% coverage
   thresholds, fast-check property tests, dependency-cruiser boundaries, Stryker mutation run over
   all validator files, CI on Node 24 and 26 with a coverage gate and integration tests on
-  PostgreSQL 16, 17 and 18, nightly fuzz workflow, release workflow with npm provenance.
+  PostgreSQL 16, 17 and 18, Dependabot, CodeQL, gitleaks secret scan, `pnpm audit --audit-level=high`,
+  dependency license check and SHA-pinned Actions, nightly fuzz workflow, release workflow with npm
+  provenance.
 
 ### Fixed
 

@@ -1301,3 +1301,43 @@ Host: Windows, Node v26.13.0, npm 11.20.0, pnpm 12.30.1, Git Bash, Docker Postgr
   extra manual step: config check, generate-grants, run the grants, set the role password, start,
   MCP query, denied query, audit verify and audit summary all passed with the same results.
 - Checks run: `pnpm docs:check`, `pnpm format:check`.
+
+## 2026-12-25 - Supply-chain gates in CI
+
+Host: Windows, Node v26.13.0, pnpm 12.30.1, Git Bash, Docker (gitleaks image).
+
+### What was added
+
+- `.github/dependabot.yml`: weekly updates for npm and GitHub Actions.
+- `.github/workflows/codeql.yml`: CodeQL analysis for JavaScript and TypeScript on push to `main`,
+  pull requests, weekly schedule and manual dispatch. Permissions: actions read, contents read,
+  security-events write.
+- `.github/workflows/ci.yml`: new `supply-chain` job (`pnpm audit --audit-level=high` and
+  `pnpm run check:licenses`) and new `secrets` job (gitleaks v3 with `fetch-depth: 0`,
+  `GITLEAKS_ENABLE_COMMENTS: "false"`, `contents: read` and `pull-requests: read`).
+- `.gitleaks.toml`: extends the default rules and allows only `tests/integration/fixtures/tls/*.key`
+  (test-only keys made by `scripts/gen-test-certs.sh`).
+- `scripts/check-licenses.js` and the `check:licenses` script: reads `pnpm licenses list --json`
+  and fails when a license is outside the allowlist (0BSD, Apache-2.0, BlueOak-1.0.0,
+  BSD-2-Clause, BSD-3-Clause, CC-BY-4.0, ISC, MIT, MPL-2.0, Unlicense).
+- All Actions in `ci.yml`, `fuzz.yml`, `release.yml` and `codeql.yml` are pinned to full commit
+  SHAs with a version comment: checkout v7.0.1
+  `3d3c42e5aac5ba805825da76410c181273ba90b1`, pnpm/action-setup v6.1.1
+  `73e46992e05b19abd31f2f3c20e0e7370d762115`, setup-node v7.2.0
+  `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce`, codeql-action v4.39.7
+  `536ab0cf61cdc964bbc218ac93b5274e7c297b2c`, gitleaks-action v3.0.0
+  `e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e`.
+- The release workflow runs the audit and license check before publish.
+
+### Checks run
+
+- `pnpm run check:licenses`: pass.
+- `pnpm audit --audit-level=high`: exit 0. `pnpm audit` reports 6 moderate advisories in the
+  dev-only Stryker dependencies (`qs`, `minimatch`); they are not in the published package. Fixing
+  them and adding OSV-Scanner wait until after release (see `PLAN.md` section 9).
+- gitleaks scan with `ghcr.io/gitleaks/gitleaks:latest git .` and `.gitleaks.toml`: before the
+  allowlist, 3 findings, all `private-key` in `tests/integration/fixtures/tls/self-signed.key`,
+  `server.key` and `wrong-host.key`; after the allowlist, no leaks found.
+- `pnpm format:check`, `pnpm docs:check`, `pnpm check`: pass.
+- Not run: the new GitHub workflows (they run after push). Gitleaks reports no license needed for a
+  personal account; `GITLEAKS_LICENSE` is only for organization accounts.
