@@ -1,0 +1,28 @@
+# Copy and edit this template before use. It contains placeholder names only.
+version: 1
+database:
+  # Replace with your PostgreSQL server's hostname (matching its TLS certificate).
+  host: db.example.invalid
+  # Replace if your PostgreSQL server uses a different port.
+  port: 5432
+  database: your_database # Replace with the database name.
+  user: your_reader # Replace with the restricted, read-only database role.
+  passwordEnv: PG_GUARD_PASSWORD # Set this variable outside the YAML, or use passwordFile.
+  # passwordFile: /path/to/private/password-file # Replace with your file path; remove passwordEnv.
+  ssl: verify-full
+policy:
+  defaultSchema: your_schema # Replace with the schema listed below.
+  schemas:
+    your_schema: # Replace with the same schema name as defaultSchema.
+      tables:
+        your_table: # Replace with the table name.
+          columns:
+            your_allowed_column: { class: allowed } # Replace with a column that may be read.
+            your_masked_column: { class: masked, mask: redact } # Replace with a masked column.
+            your_denied_column: { class: denied } # Replace with a column that must not be read.
+audit:
+  path: ./audit/pg-guard-audit.jsonl # Choose a private, writable log location.
+  sqlText: hash-only
+  keyEnv: PG_GUARD_AUDIT_KEY # Set this variable outside the YAML, or use keyFile.
+  # keyFile: /path/to/private/audit-key-file # Replace with your file path; remove keyEnv.
+  auditFailurePolicy: fail-closed

@@ -33,7 +33,8 @@ and grant column privileges.
    ```
 
 2. Create `pg-guard.config.yaml` and list only what the model may read. Columns not listed are
-   denied. Start from [docs/policy-reference.md](docs/policy-reference.md) for every field.
+   denied. For a smaller starting point, [start from the minimal example](#start-from-the-minimal-example).
+   See [docs/policy-reference.md](docs/policy-reference.md) for every field.
 
    ```yaml
    version: 1
@@ -121,6 +122,31 @@ and grant column privileges.
 
 Prefer files over `env` values? Use `passwordFile` and `keyFile` instead (see the policy
 reference).
+
+### Start from the minimal example
+
+A [minimal configuration](examples/minimal.config.yaml) in the source repository lists one schema,
+one table and one column of each class (allowed, masked and denied). Starting from the checkout,
+with `pg-guard-mcp` installed as in the quick start and no existing `pg-guard.config.yaml`:
+
+```sh
+cp examples/minimal.config.yaml pg-guard.config.yaml
+nano pg-guard.config.yaml
+pg-guard-mcp config check pg-guard.config.yaml
+```
+
+Use any text editor in place of `nano`. Replace the placeholder host, database, role, schema,
+table and column names, and choose a private audit path. Before running the third command, set
+the password and audit-key environment variables as in step 4 of the quick start. Alternatively,
+uncomment the corresponding `passwordFile` or `keyFile`, set its path to a private secret file
+and remove its `passwordEnv` or `keyEnv` counterpart. See the
+[policy reference](docs/policy-reference.md) for file-permission requirements. Keep the edited
+configuration and secrets out of version control.
+
+A successful `config check` reports a policy with one schema, one table and three columns
+(one allowed, one masked and one denied). The command validates the file, secret sources and
+compiled policy; it does not connect to the database. Continue with the role grants and the
+remaining quick-start steps before starting the server.
 
 ## How it works
 
