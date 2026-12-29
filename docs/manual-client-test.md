@@ -203,3 +203,39 @@ docker compose -f demo/compose.yaml down -v
 Then remove the `pg-guard` entry from the Claude Desktop config file and quit the app.
 
 Delete the test folder `C:\Temp\pg-guard-client` when you no longer need the evidence.
+
+## Cursor setup
+
+Checked against the Cursor MCP configuration docs on **2026-12-29**. Cursor configures MCP servers in `mcp.json` instead of `claude_desktop_config.json`:
+
+| Scope | Path |
+| --- | --- |
+| Global (macOS / Linux) | `~/.cursor/mcp.json` |
+| Global (Windows) | `%USERPROFILE%\.cursor\mcp.json` (usually `C:\Users\<you>\.cursor\mcp.json`) |
+| Per-project (all OSes) | `<project-root>/.cursor/mcp.json` |
+
+Add the same `pg-guard` entry under `mcpServers` (keep any existing servers in the file, and use full paths to `dist/index.js` and `config.yaml`):
+
+```json
+{
+  "mcpServers": {
+    "pg-guard": {
+      "command": "node",
+      "args": [
+        "C:\\rpchost\\pg-guard-mcp\\dist\\index.js",
+        "start",
+        "C:\\Temp\\pg-guard-client\\config.yaml"
+      ],
+      "env": {
+        "PG_GUARD_PASSWORD": "demo-reader-password",
+        "PG_GUARD_AUDIT_KEY": "demo-audit-key-change-me"
+      }
+    }
+  }
+}
+```
+
+### Which manual test steps apply in Cursor
+
+- **Still apply:** Steps 1–3 (start the demo DB, create the restricted role and grants, validate `config.yaml`), the five prompts and expected results in Step 6, `audit verify` / `audit summary` in Step 7, and Cleanup.
+- **Differ from Claude Desktop:** Edit `mcp.json` above instead of `claude_desktop_config.json` (Step 4), reload the Cursor window or toggle the server in **Settings → MCP** instead of quitting a tray icon (Step 5), and check Cursor's MCP output panel instead of `%LOCALAPPDATA%\Claude\logs\mcp-server-pg-guard.log` (Step 7).
